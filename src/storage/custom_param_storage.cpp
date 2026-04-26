@@ -76,13 +76,15 @@ boolean cps_to_json_array(const JsonArray &json_array) {
 }
 
 boolean cps_save() {
+  Serial.printf("cps_save(): attempting to save to %s\n", CPS_FILE);
   File f = FileFS.open(CPS_FILE, "w", true);
   if (!f) {
-    Serial.println("cps_save(): cant open file??");
+    Serial.println("cps_save(): FAILED to open file for writing!");
     return false;
   }
 
-  const auto json_doc_size = cps_calculate_key_value_json_array_size(false);
+  // FIX: We MUST include memory for values, otherwise adding strings to DynamicJsonDocument will fail!
+  const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
 
   Serial.printf("cps_save(): json_doc_size: %d\n", json_doc_size);
 
@@ -98,7 +100,11 @@ boolean cps_save() {
 
   const auto n_bytes_written = serializeJson(json, f);
 
-  Serial.printf("cps_save(): %d bytes written\n", n_bytes_written);
+  if (n_bytes_written == 0) {
+    Serial.println("cps_save(): FAILED to write any bytes (JSON too large for doc or disk full?)");
+  } else {
+    Serial.printf("cps_save(): %d bytes written successfully\n", n_bytes_written);
+  }
 
   f.flush();
   f.close();

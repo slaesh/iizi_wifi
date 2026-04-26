@@ -1,6 +1,7 @@
 
 #include "../portal/iizi_portal.h"
 #include "ESPAsyncWebServer.h"
+#include <WiFi.h>
 #include "html/html.h"
 #include "param_routes.h"
 #include "wifi_routes.h"

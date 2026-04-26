@@ -4,6 +4,7 @@
 #include "wifi_routes.h"
 
 #include <ArduinoJson.h>
+#include <WiFi.h>
 
 #include "../storage/wifi_credential_storage.h"
 #include "AsyncJson.h"

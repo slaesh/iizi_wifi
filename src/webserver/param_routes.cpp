@@ -34,16 +34,19 @@ void GET_params_query_handler(AsyncWebServerRequest *request) {
 static auto *POST_params_save_handler = new AsyncCallbackJsonWebHandler(
     EAF_WM_WEBSERVER_PREFIX "/params-save",
     [](AsyncWebServerRequest *request, JsonVariant &json) {
+      Serial.println("POST /params-save :: JSON handler triggered");
       const auto params = json["params"].as<JsonArray>();
       if (params.isNull()) {
+        Serial.println("POST /params-save :: params is NULL!");
         return request->send(200);
       }
 
+      Serial.printf("POST /params-save :: saving %d params\n", params.size());
       cps_read_from_array(params);
       cps_save();
 
       request->send(200);
-    });
+    }, 4096); // Increase buffer to 4KB
 
 void param_routes_add(AsyncWebServer &webserver) {
   webserver.on(EAF_WM_WEBSERVER_PREFIX "/params", HTTP_GET, GET_params_page);

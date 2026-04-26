@@ -4,6 +4,7 @@
 
 #include "ESPAsyncDNSServer.h"
 #include "ESPAsyncWebServer.h"
+#include <WiFi.h>
 #include "dns_server/dns_server.h"
 #include "portal/iizi_portal.h"
 #include "storage/custom_param_storage.h"
