@@ -3,14 +3,14 @@ name: CI & Release
 on:
   pull_request:
     branches:
-      - master
+      - main
     paths-ignore:
       - "**.md"
       - ".release-please-manifest.json"
       - "release-please-config.json"
   push:
     branches:
-      - master
+      - main
     paths-ignore:
       - "**.md"
   release:
@@ -22,7 +22,7 @@ permissions: {}
 
 jobs:
   release-please:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency:
       group: release-please-${{ github.ref }}
       cancel-in-progress: false
