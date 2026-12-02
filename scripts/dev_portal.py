@@ -5,6 +5,7 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML_DIR = ROOT / "html"
@@ -67,6 +68,7 @@ class PortalMockHandler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length).decode("utf8")) if length else {}
 
     def do_GET(self) -> None:
+        path = urlparse(self.path).path
         routes = {
             "/": ("text/html", lambda: render_page("index.html")),
             "/wifi": ("text/html", lambda: render_page("wifi.html")),
@@ -91,29 +93,30 @@ class PortalMockHandler(BaseHTTPRequestHandler):
                 "params": STATE["params"],
             }).encode("utf8")),
         }
-        entry = routes.get(self.path)
+        entry = routes.get(path)
         if not entry:
             return self._send(404, "text/plain", b"404")
         self._send(200, entry[0], entry[1]())
 
     def do_POST(self) -> None:
-        if self.path == "/wifi-start-scan":
+        path = urlparse(self.path).path
+        if path == "/wifi-start-scan":
             return self._send(200, "text/plain", b"ok")
-        if self.path == "/wifi-save":
+        if path == "/wifi-save":
             data = self._read_json()
             STATE["credentials"] = data.get("creds", [])
             return self._send(200, "text/plain", b"ok")
-        if self.path == "/params-save":
+        if path == "/params-save":
             data = self._read_json()
             updates = dict(data.get("params", []))
             for item in STATE["params"]:
                 if item[0] in updates:
                     item[1] = updates[item[0]]
             return self._send(200, "text/plain", b"ok")
-        if self.path == "/close":
+        if path == "/close":
             STATE["ap_active"] = False
             return self._send(200, "text/plain", b"ok")
-        if self.path == "/reset":
+        if path == "/reset":
             return self._send(200, "text/plain", b"ok")
         self._send(404, "text/plain", b"404")
 
