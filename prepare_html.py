@@ -1,5 +1,11 @@
-import minify_html
 import glob
+
+try:
+    import minify_html
+except ImportError:
+    Import("env")
+    env.Execute("$PYTHONEXE -m pip install minify-html")
+    import minify_html
 
 
 def minifiy(html_content: str) -> str:
