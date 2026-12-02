@@ -119,5 +119,7 @@ static void GET_info_handler(AsyncWebServerRequest *request) {
 }
 
 void info_routes_add(AsyncWebServer &webserver) {
+#ifndef IIZI_DISABLE_INFO_ROUTE
   webserver.on(EAF_WM_WEBSERVER_PREFIX "/info", HTTP_GET, GET_info_handler);
+#endif
 }
