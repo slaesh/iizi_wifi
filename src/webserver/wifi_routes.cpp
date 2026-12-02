@@ -12,7 +12,10 @@
 #include "webserver_config.h"
 
 void GET_wifi_page(AsyncWebServerRequest *request) {
-  request->send_P(200, HTTP_CONTENT_TYPE_HTML, WIFI_HTML);
+  auto *response = request->beginResponse(200, HTTP_CONTENT_TYPE_HTML,
+                                          WIFI_HTML_GZ, WIFI_HTML_GZ_LEN);
+  response->addHeader("Content-Encoding", "gzip");
+  request->send(response);
 }
 
 void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {

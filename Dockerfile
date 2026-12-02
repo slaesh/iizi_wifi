@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir --upgrade pip platformio minify-html
+RUN pip install --no-cache-dir --upgrade pip platformio minify-html pytest
 
 WORKDIR /workspace
 

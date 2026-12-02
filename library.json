@@ -33,14 +33,20 @@
     ],
     "headers": [
         "iizi_wifi_mng.h",
-        "iizi_app_parameters.h"
+        "iizi_app_parameters.h",
+        "iizi_device_info.h"
     ],
     "export": {
         "exclude": [
             ".vscode/**",
             "html/**",
+            "scripts/**",
+            "tests/**",
             "platformio.ini",
-            "prepare_html.py"
+            "prepare_html.py",
+            "Dockerfile",
+            ".dockerignore",
+            "docker-build.sh"
         ]
     }
 }

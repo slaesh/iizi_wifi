@@ -3,6 +3,7 @@
 #include "ESPAsyncWebServer.h"
 #include <WiFi.h>
 #include "html/html.h"
+#include "info_routes.h"
 #include "param_routes.h"
 #include "wifi_routes.h"
 
@@ -80,6 +81,7 @@ AsyncWebServer *webserver_init() {
 
     idxHtml.replace("{{wifi}}", wifi_info);
     idxHtml.replace("{{ip}}", WiFi.localIP().toString().c_str());
+    idxHtml.replace("{{device_info}}", iizi_render_device_info_html());
     idxHtml.replace("{{close_ap_btn_disabled}}",
                     WiFi.getMode() & WIFI_MODE_AP ? "" : "disabled");
 
@@ -97,9 +99,11 @@ AsyncWebServer *webserver_init() {
   asyncWebserver.on("/reset", HTTP_POST, [](AsyncWebServerRequest *request) {
     request->send(200);
 
-    ESP.restart();
+    extern bool iizi_device_should_reset;
+    iizi_device_should_reset = true;
   });
 
+  info_routes_add(asyncWebserver);
   wifi_routes_add(asyncWebserver);
   param_routes_add(asyncWebserver);
 
@@ -108,7 +112,7 @@ AsyncWebServer *webserver_init() {
       return;
     }
 
-    request->send(200, HTTP_CONTENT_TYPE_TEXT, "404");
+    request->send(404, HTTP_CONTENT_TYPE_TEXT, "404");
   });
 
   return &asyncWebserver;

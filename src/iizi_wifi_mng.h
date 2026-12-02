@@ -3,6 +3,7 @@
 
 #include "ESPAsyncWebServer.h"
 #include "WString.h"
+#include "iizi_device_info.h"
 #include "stdint.h"
 
 void iizi_wifi_mng_init(String hostname, bool start_webserver = true);

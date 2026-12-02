@@ -1,40 +1,24 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <style>
-      body {
-        background-color: #c3c3c3;
-        font-size: 40px;
-      }
-      p {
-        color: #ff7600;
-        font-weight: bolder;
-        font-size: 60px;
-      }
-      button {
-        width: 100%;
-        min-height: 80px;
-        font-size: 40px;
-        border-radius: 20px;
-        margin-bottom: 26px;
-      }
-    </style>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>iizi wifi manager</title>
+    <style>{{common_css}}</style>
   </head>
-  <body style="width: 80%; margin-left: 10%">
+  <body>
     <form method="GET">
-      <p>iizi wifi manager</p>
+      <h1>iizi wifi manager</h1>
       <span>hostname: {{hostname}}</span><br />
       <span>wifi: {{wifi}}</span><br />
       <span>ip: {{ip}}</span><br />
+      {{device_info}}
       <br />
       <button formaction="/wifi">manage your wifi connection</button>
-      <br />
       <button formaction="/params">edit application parameters</button>
     </form>
     <form method="POST">
-      <br />
       <button {{close_ap_btn_disabled}} formaction="/close">close AP</button>
-      <br />
       <button formaction="/reset">reset device</button>
     </form>
   </body>
