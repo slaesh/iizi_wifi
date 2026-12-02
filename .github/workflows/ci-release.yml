@@ -88,6 +88,7 @@ jobs:
             -v "${{ github.workspace }}:/workspace" \
             -v "${{ github.workspace }}/.pio-cache:/root/.platformio" \
             iizi-wifi-builder:ci run
+          sudo chown -R "$(id -u):$(id -g)" .pio-cache .pio
 
       - name: Publish package to PlatformIO Registry
         if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'release'
