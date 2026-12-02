@@ -70,7 +70,7 @@ jobs:
       - name: Cache PlatformIO / pioarduino packages
         uses: actions/cache@v4
         with:
-          path: .pio-cache
+          path: ${{ runner.temp }}/pio-cache
           key: ${{ runner.os }}-pioarduino-${{ hashFiles('platformio.ini') }}
           restore-keys: |
             ${{ runner.os }}-pioarduino-
@@ -83,12 +83,12 @@ jobs:
 
       - name: Build library test firmware in Docker
         run: |
-          mkdir -p .pio-cache
+          mkdir -p "${{ runner.temp }}/pio-cache"
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
-            -v "${{ github.workspace }}/.pio-cache:/root/.platformio" \
+            -v "${{ runner.temp }}/pio-cache:/root/.platformio" \
             iizi-wifi-builder:ci run
-          sudo chown -R "$(id -u):$(id -g)" .pio-cache .pio
+          sudo chown -R "$(id -u):$(id -g)" "${{ runner.temp }}/pio-cache" .pio
 
       - name: Publish package to PlatformIO Registry
         if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'release'
@@ -102,5 +102,5 @@ jobs:
           docker run --rm \
             -e PLATFORMIO_AUTH_TOKEN \
             -v "${{ github.workspace }}:/workspace" \
-            -v "${{ github.workspace }}/.pio-cache:/root/.platformio" \
-            iizi-wifi-builder:ci pkg publish --no-interactive
+            -v "${{ runner.temp }}/pio-cache:/root/.platformio" \
+            iizi-wifi-builder:ci pkg publish --no-interactive --no-notify

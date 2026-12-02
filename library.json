@@ -38,15 +38,22 @@
     ],
     "export": {
         "exclude": [
+            ".git/**",
+            ".github/**",
+            ".pio/**",
+            ".pio-cache/**",
             ".vscode/**",
             "html/**",
             "scripts/**",
             "tests/**",
+            "examples/**",
             "platformio.ini",
             "prepare_html.py",
             "Dockerfile",
             ".dockerignore",
-            "docker-build.sh"
+            "docker-build.sh",
+            "release-please-config.json",
+            ".release-please-manifest.json"
         ]
     }
 }
