@@ -1,4 +1,6 @@
-import glob
+import gzip
+import os
+from pathlib import Path
 
 try:
     import minify_html
@@ -8,65 +10,49 @@ except ImportError:
     import minify_html
 
 
-def minifiy(html_content: str) -> str:
-    """ minify and sanitize properly """
-
-    print("before", len(html_content))
-
+def minify_page(html_content: str, common_css: str) -> str:
+    """Inject shared CSS and minify HTML, CSS, and inline JS."""
+    raw = html_content.replace("{{common_css}}", common_css)
     minified = minify_html.minify(
-        code=html_content,
+        code=raw,
         minify_js=True,
         minify_css=True,
         remove_processing_instructions=True,
     )
-
-    # take the minified version and make it a one-liner !
-    minified = minified.replace("\r\n", "\n")
-    lines = minified.split("\n")
-    one_liner = ""
-    for line in lines:
-        trimmed = line.strip()
-        if (trimmed.startswith("//")):
-            continue
-
-        if (trimmed.startswith("<") and not trimmed.endswith(">")):
-            # add space .. imagine multi line html element..
-            trimmed += " "
-
-        one_liner += trimmed
-
-    print("after", len(one_liner))
-
-    return one_liner
+    return minified.strip()
 
 
-with open("./html/html.h.template", "r", encoding="utf8") as templateFile:
-    template = templateFile.read()
+def to_c_byte_array(data: bytes) -> str:
+    return ", ".join(f"0x{b:02x}" for b in data)
 
-    for htmlFile in glob.glob("./html/*.html"):
 
-        print(htmlFile)
-        actual_file_name = htmlFile.split("/")[-1]
-        print("actual_file_name", actual_file_name)
+def build_html_header(root_dir: Path | str = ".") -> Path:
+    root = Path(root_dir)
+    html_dir = root / "html"
+    template_path = html_dir / "html.h.template"
+    output_path = root / "src" / "webserver" / "html" / "html.h"
 
-        file_content_placeholder = f"__{actual_file_name}__"
-        print("file_content_placeholder", file_content_placeholder)
+    common_css = (html_dir / "common.css").read_text(encoding="utf8")
+    template = template_path.read_text(encoding="utf8")
 
-        if (template.find(file_content_placeholder) == -1):
-            print("could not find anything to replace..")
-            continue
+    # Plain minified string for index.html (uses runtime placeholder replacement)
+    index_raw = (html_dir / "index.html").read_text(encoding="utf8")
+    index_min = minify_page(index_raw, common_css)
+    print(f"index.html: raw={len(index_raw)}B -> min={len(index_min)}B")
+    template = template.replace("__index.html__", index_min)
 
-        with open(htmlFile,
-                  "r",
-                  encoding="utf8"
-                  ) as f:
-            f_content = minifiy(f.read())
-            f_content = f_content.replace("\"", "\\"+"\"")
+    # Pre-gzipped PROGMEM byte arrays for static SPA pages
+    for name in ("wifi.html", "params.html"):
+        raw_html = (html_dir / name).read_text(encoding="utf8")
+        min_html = minify_page(raw_html, common_css)
+        gz_bytes = gzip.compress(min_html.encode("utf8"), compresslevel=9, mtime=0)
+        print(f"{name}: raw={len(raw_html)}B -> min={len(min_html)}B -> gz={len(gz_bytes)}B")
+        template = template.replace(f"__{name}.gz__", to_c_byte_array(gz_bytes))
 
-            template = template.replace(file_content_placeholder, f_content)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(template, encoding="utf8")
+    return output_path
 
-    with open("./src/webserver/html/html.h",
-              "w",
-              encoding="utf8"
-              ) as html_header_file:
-        html_header_file.write(template)
+
+if __name__ == "__main__" or "SCons" in str(globals().get("__name__", "")) or "env" in globals():
+    build_html_header(os.getcwd())

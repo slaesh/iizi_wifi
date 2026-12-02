@@ -10,6 +10,7 @@
 bool iizi_portal_should_open     = false;
 bool iizi_portal_should_close    = false;
 bool iizi_wifi_should_start_scan = false;
+bool iizi_device_should_reset    = false;
 
 static void handle_portal_close_request() {
   // no creds stored yet? leave it open no matter what! =)
@@ -86,6 +87,12 @@ static void iizi_task(void *_) {
 
       // TODO: timeout?
       iizi_portal_open();
+    }
+
+    if (iizi_device_should_reset) {
+      iizi_device_should_reset = false;
+      vTaskDelay(200 / portTICK_PERIOD_MS);
+      ESP.restart();
     }
   }
 }

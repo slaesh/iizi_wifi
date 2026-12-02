@@ -11,7 +11,10 @@
 #include "webserver_config.h"
 
 void GET_params_page(AsyncWebServerRequest *request) {
-    request->send_P(200, HTTP_CONTENT_TYPE_HTML, PARAMS_HTML);
+  auto *response = request->beginResponse(200, HTTP_CONTENT_TYPE_HTML,
+                                          PARAMS_HTML_GZ, PARAMS_HTML_GZ_LEN);
+  response->addHeader("Content-Encoding", "gzip");
+  request->send(response);
 }
 
 void GET_params_query_handler(AsyncWebServerRequest *request) {

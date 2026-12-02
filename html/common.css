@@ -1,0 +1,40 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  background-color: #c3c3c3;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: clamp(16px, 2.5vw, 22px);
+  width: min(92%, 720px);
+  margin: 0 auto;
+  padding: 16px 0 32px;
+}
+h1 {
+  color: #ff7600;
+  font-weight: 700;
+  font-size: clamp(26px, 4vw, 38px);
+  margin: 12px 0 18px;
+}
+.back {
+  cursor: pointer;
+  margin-right: 8px;
+}
+button,
+input,
+select {
+  min-height: 48px;
+  font-size: inherit;
+  border-radius: 10px;
+}
+button {
+  width: 100%;
+  cursor: pointer;
+  margin-bottom: 14px;
+}
+.save-btn {
+  margin: 20px 0 28px;
+}
+.status {
+  color: #b00020;
+  margin-top: 8px;
+}

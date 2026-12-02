@@ -75,6 +75,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pioarduino-
 
+      - name: Run Python HTML/build tests in Docker
+        run: |
+          docker run --rm --entrypoint pytest \
+            -v "${{ github.workspace }}:/workspace" \
+            iizi-wifi-builder:ci tests/
+
       - name: Build library test firmware in Docker
         run: |
           mkdir -p .pio-cache
