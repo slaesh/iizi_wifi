@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.17](https://github.com/slaesh/iizi_wifi/compare/v0.0.16...v0.0.17) (2026-12-08)
+
+
+### Bug Fixes
+
+* stabilize WiFi reconnect on ESP-IDF 5/6 and guard webserver start ([a2365fa](https://github.com/slaesh/iizi_wifi/commit/a2365faa78a294df8f18bbca38a1a7b8214ab269))
+
 ## [0.0.16](https://github.com/slaesh/iizi_wifi/compare/v0.0.15...v0.0.16) (2026-12-02)
 
 
