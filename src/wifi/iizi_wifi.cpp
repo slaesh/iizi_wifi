@@ -4,6 +4,8 @@
 
 #include "Arduino.h"
 #include "WiFi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "is_timer_expired.h"
 #include "stdint.h"
 #include "storage/wifi_credential_storage.h"
@@ -73,6 +75,7 @@ void iizi_wifi_check_status() {
 #define CHECK_WIFI_INTERVAL            (2000)
 #define WIFI_RECONNECT_THRESHOLD       (20000)
 #define WIFI_RECONNECT_WAITING_TIMEOUT (15000)
+#define WIFI_PORTAL_OPEN_AFTER_RETRIES (4)
 
   static uint32_t reconnect_count  = 0;
   static uint32_t disconnect_count = 0;
@@ -98,7 +101,7 @@ void iizi_wifi_check_status() {
     }
 
     return;
-  };
+  }
 
   // .. seems like we are disconnected.. =/
   // wait some time.. maybe the auto-reconnect will get us back on!
@@ -145,9 +148,13 @@ void iizi_wifi_check_status() {
 
   const auto c = wifi_credentials + wifi_cred_idx;
 
-  Serial.printf("\tconnecting to(%d) '%s' :: '%s'\n", wifi_cred_idx, c->ssid,
-                c->pass);
+  Serial.printf("\tconnecting to(%d) '%s'\n", wifi_cred_idx, c->ssid);
 
+  // Reset STA state cleanly before re-attempting connect (required on
+  // Arduino-ESP32 3.x/4.x / ESP-IDF 5+ so repeated WiFi.begin() in STA/APSTA
+  // mode does not wedge).
+  WiFi.disconnect(false);
+  vTaskDelay(100 / portTICK_PERIOD_MS);
   WiFi.begin(c->ssid, c->pass);
 
   // reset timer
@@ -158,7 +165,8 @@ void iizi_wifi_check_status() {
 
   // we got through all and are not connected yet?
   if (wifi_cred_idx == 0 && WiFi.status() != WL_CONNECTED &&
-      !(WiFi.getMode() & WIFI_MODE_AP) && reconnect_count > 0) {
+      !(WiFi.getMode() & WIFI_MODE_AP) &&
+      reconnect_count >= WIFI_PORTAL_OPEN_AFTER_RETRIES) {
     Serial.println("open AP!!");
 
     extern bool iizi_portal_should_open;

@@ -25,9 +25,9 @@ void iizi_wifi_mng_init(String hostname, bool start_webserver) {
   wcs_init();
 
   // set up our web server
-  auto webserver = webserver_init();
+  webserver_init();
   if (start_webserver) {
-    webserver->begin();
+    webserver_start();
   }
 
   iizi_create_task();

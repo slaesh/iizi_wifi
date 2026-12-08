@@ -17,8 +17,9 @@ void iizi_portal_set_hostname(String hostname) {
   }
 
   // copy desired hostname
-  strncpy(iizi_portal_hostname, hostname.c_str(), sizeof(iizi_portal_hostname));
-  iizi_portal_hostname[sizeof(iizi_portal_hostname)] = 0;
+  strncpy(iizi_portal_hostname, hostname.c_str(),
+          sizeof(iizi_portal_hostname) - 1);
+  iizi_portal_hostname[sizeof(iizi_portal_hostname) - 1] = 0;
 
   WiFi.setHostname(iizi_portal_hostname);
 }
@@ -39,9 +40,8 @@ void iizi_portal_open(uint32_t timeout) {
   // set up our dns server
   dns_server_init();
 
-  // start the webserver
-  const auto webserver = webserver_instance();
-  webserver->begin();
+  // start the webserver (no-op if already started)
+  webserver_start();
 }
 
 void iizi_portal_close() {

@@ -8,6 +8,7 @@
 #include "wifi_routes.h"
 
 static AsyncWebServer asyncWebserver(80);
+static bool asyncWebserverStarted = false;
 
 boolean isIp(const String &str) {
   for (unsigned int i = 0; i < str.length(); i++) {
@@ -116,6 +117,12 @@ AsyncWebServer *webserver_init() {
   });
 
   return &asyncWebserver;
+}
+
+void webserver_start() {
+  if (asyncWebserverStarted) return;
+  asyncWebserverStarted = true;
+  asyncWebserver.begin();
 }
 
 AsyncWebServer *webserver_instance() { return &asyncWebserver; }

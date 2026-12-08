@@ -98,5 +98,5 @@ static void iizi_task(void *_) {
 }
 
 void iizi_create_task() {
-  xTaskCreate(iizi_task, "iizi", 1024 * 4, NULL, 1, NULL);
+  xTaskCreate(iizi_task, "iizi", 1024 * 6, NULL, 1, NULL);
 }
