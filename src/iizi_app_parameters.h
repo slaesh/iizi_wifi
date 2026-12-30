@@ -6,6 +6,7 @@
 typedef struct {
   const char *key;
   const char *label;
+  // Must point to a writable char buffer of at least (max_length + 1) bytes.
   const char *value;
   const char *type;
   const uint16_t max_length;

@@ -17,9 +17,40 @@
       <button formaction="/wifi">manage your wifi connection</button>
       <button formaction="/params">edit application parameters</button>
     </form>
-    <form method="POST">
-      <button {{close_ap_btn_disabled}} formaction="/close">close AP</button>
-      <button formaction="/reset">reset device</button>
-    </form>
+    <button id="close_btn" type="button" {{close_ap_btn_disabled}}>close AP</button>
+    <button id="reset_btn" type="button">reset device</button>
+    <div id="status" class="status"></div>
+    <script>
+      const statusDiv = document.querySelector("#status");
+      const closeBtn = document.querySelector("#close_btn");
+      const resetBtn = document.querySelector("#reset_btn");
+
+      closeBtn.addEventListener("click", () => {
+        statusDiv.textContent = "";
+        fetch("/close", { method: "POST" })
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            closeBtn.disabled = true;
+            statusDiv.textContent = "AP closing...";
+          })
+          .catch((err) => {
+            statusDiv.textContent = `close failed: ${err.message}`;
+          });
+      });
+
+      resetBtn.addEventListener("click", () => {
+        if (!confirm("Reset device?")) return;
+        statusDiv.textContent = "";
+        fetch("/reset", { method: "POST" })
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            resetBtn.disabled = true;
+            statusDiv.textContent = "device resetting...";
+          })
+          .catch((err) => {
+            statusDiv.textContent = `reset failed: ${err.message}`;
+          });
+      });
+    </script>
   </body>
 </html>

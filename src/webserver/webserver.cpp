@@ -1,5 +1,6 @@
 
 #include "../portal/iizi_portal.h"
+#include "../task/iizi_task.h"
 #include "ESPAsyncWebServer.h"
 #include <WiFi.h>
 #include "html/html.h"
@@ -10,50 +11,34 @@
 static AsyncWebServer asyncWebserver(80);
 static bool asyncWebserverStarted = false;
 
-boolean isIp(const String &str) {
-  for (unsigned int i = 0; i < str.length(); i++) {
-    int c = str.charAt(i);
-
-    if ((c != '.') && (c != ':') && ((c < '0') || (c > '9'))) {
-      return false;
-    }
-  }
-
-  return true;
+static String strip_port(const String &host) {
+  const int colon = host.indexOf(':');
+  return colon >= 0 ? host.substring(0, colon) : host;
 }
 
-String toStringIp(const IPAddress &ip) {
-  String res = "";
+static bool already_redirected(AsyncWebServerRequest *request) {
+  // Only perform captive-portal redirects while the AP is active
+  if (!iizi_portal_is_open()) return false;
+  if (request == nullptr || request->client() == nullptr) return false;
 
-  for (int i = 0; i < 3; i++) {
-    res += String((ip >> (8 * i)) & 0xFF) + ".";
-  }
+  const String host        = strip_port(request->host());
+  const String ourHostname = iizi_portal_get_hostname();
+  const String localIp     = request->client()->localIP().toString();
 
-  res += String(((ip >> 8 * 3)) & 0xFF);
-
-  return res;
-}
-
-boolean already_redirected(AsyncWebServerRequest *request) {
-  Serial.printf("request host IP = %s\n", request->host().c_str());
-
-  const auto iizi_portal_hostname = iizi_portal_get_hostname();
-  String ourHostname              = iizi_portal_hostname;
-
-  // our hostname? thats fine!
-  if (request->host() == ourHostname) return false;
-  // our ip? thats fine too!
-  if (isIp(request->host()) &&
-      toStringIp(request->client()->localIP()) == request->host())
+  // our hostname, mDNS hostname, or our local IP? no redirect needed
+  if (host == ourHostname || host == (ourHostname + ".local") ||
+      host == localIp) {
     return false;
+  }
 
-  // .. otherwise redirect!
-  String apIp          = toStringIp(request->client()->localIP());
-  String redirectRoute = String("http://") + apIp;
+  const String redirectRoute = String("http://") + localIp + "/";
+  Serial.printf("captive redirect '%s' -> '%s'\n", host.c_str(),
+                redirectRoute.c_str());
 
-  Serial.printf("redirecting to our root route! '%s'\n", redirectRoute.c_str());
-
-  request->redirect(redirectRoute);
+  auto *response = request->beginResponse(302, HTTP_CONTENT_TYPE_TEXT, "");
+  response->addHeader("Location", redirectRoute);
+  response->addHeader("Cache-Control", "no-store");
+  request->send(response);
 
   return true;
 }
@@ -61,10 +46,12 @@ boolean already_redirected(AsyncWebServerRequest *request) {
 AsyncWebServer *webserver_init() {
   asyncWebserver.reset();
 
+#ifdef IIZI_ENABLE_CORS
   DefaultHeaders::Instance().addHeader("access-control-allow-origin", "*");
   DefaultHeaders::Instance().addHeader("access-control-allow-methods",
                                        "GET, POST, PUT");
   DefaultHeaders::Instance().addHeader("access-control-allow-headers", "*");
+#endif
 
   asyncWebserver.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
     if (already_redirected(request)) {
@@ -72,16 +59,17 @@ AsyncWebServer *webserver_init() {
     }
 
     String idxHtml = INDEX_HTML;
-    idxHtml.replace("{{hostname}}", iizi_portal_get_hostname());
+    idxHtml.replace("{{hostname}}",
+                    iizi_escape_html(String(iizi_portal_get_hostname())));
 
     String wifi_info             = "not connected";
     const auto is_wifi_connected = WiFi.status() == WL_CONNECTED;
     if (is_wifi_connected) {
-      wifi_info = "connected to <b>" + WiFi.SSID() + "</b>";
+      wifi_info = "connected to <b>" + iizi_escape_html(WiFi.SSID()) + "</b>";
     }
 
     idxHtml.replace("{{wifi}}", wifi_info);
-    idxHtml.replace("{{ip}}", WiFi.localIP().toString().c_str());
+    idxHtml.replace("{{ip}}", WiFi.localIP().toString());
     idxHtml.replace("{{device_info}}", iizi_render_device_info_html());
     idxHtml.replace("{{close_ap_btn_disabled}}",
                     WiFi.getMode() & WIFI_MODE_AP ? "" : "disabled");
@@ -90,18 +78,13 @@ AsyncWebServer *webserver_init() {
   });
 
   asyncWebserver.on("/close", HTTP_POST, [](AsyncWebServerRequest *request) {
-    request->send(200);
-
-    // TODO: include it from somewhere?
-    extern bool iizi_portal_should_close;
-    iizi_portal_should_close = true;
+    request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
+    iizi_task_request_portal_close();
   });
 
   asyncWebserver.on("/reset", HTTP_POST, [](AsyncWebServerRequest *request) {
-    request->send(200);
-
-    extern bool iizi_device_should_reset;
-    iizi_device_should_reset = true;
+    request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
+    iizi_task_request_device_reset();
   });
 
   info_routes_add(asyncWebserver);

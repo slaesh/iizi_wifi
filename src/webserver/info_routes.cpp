@@ -30,7 +30,7 @@ static const char *resolve_info_value(const t_iizi_device_info &entry) {
   return entry.value ? entry.value : "";
 }
 
-static String escape_html(const String &input) {
+String iizi_escape_html(const String &input) {
   String out;
   out.reserve(input.length());
   for (size_t i = 0; i < input.length(); ++i) {
@@ -64,7 +64,7 @@ String iizi_render_device_info_html() {
 
   if (s_fw_version != nullptr && s_fw_version[0] != '\0') {
     html += F("<span>version: ");
-    html += escape_html(String(s_fw_version));
+    html += iizi_escape_html(String(s_fw_version));
     html += F("</span><br>");
   }
 
@@ -73,9 +73,9 @@ String iizi_render_device_info_html() {
     if (!label) continue;
     const char *val = resolve_info_value(s_infos[i]);
     html += F("<span>");
-    html += escape_html(String(label));
+    html += iizi_escape_html(String(label));
     html += F(": ");
-    html += escape_html(String(val));
+    html += iizi_escape_html(String(val));
     html += F("</span><br>");
   }
 
@@ -83,8 +83,16 @@ String iizi_render_device_info_html() {
 }
 
 static void GET_info_handler(AsyncWebServerRequest *request) {
+  size_t string_bytes = 256;
+  for (uint16_t i = 0; i < s_n_infos; ++i) {
+    if (s_infos[i].key) string_bytes += strlen(s_infos[i].key) + 1;
+    if (s_infos[i].label) string_bytes += strlen(s_infos[i].label) + 1;
+    const char *val = resolve_info_value(s_infos[i]);
+    string_bytes += strlen(val) + 1;
+  }
+
   const size_t capacity = JSON_OBJECT_SIZE(8) + JSON_ARRAY_SIZE(s_n_infos) +
-                          s_n_infos * JSON_OBJECT_SIZE(3) + 256;
+                          s_n_infos * JSON_OBJECT_SIZE(3) + string_bytes;
   DynamicJsonDocument doc(capacity);
 
   doc["hostname"]  = iizi_portal_get_hostname();

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local mock dev server for developing iizi_wifi portal HTML/CSS/JS without an ESP32."""
 
+import html as html_lib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -40,15 +41,19 @@ def render_page(name: str) -> bytes:
     html = (HTML_DIR / name).read_text(encoding="utf8").replace("{{common_css}}", css)
     if name == "index.html":
         w = STATE["wifi"]
-        wifi_str = f"connected to <b>{w['ssid']}</b>" if w["connected"] else "not connected"
+        ssid_esc = html_lib.escape(str(w["ssid"]))
+        wifi_str = f"connected to <b>{ssid_esc}</b>" if w["connected"] else "not connected"
         dev_info = "".join(
-            [f"<span>version: {STATE['version']}</span><br>"]
-            + [f"<span>{i['label']}: {i['value']}</span><br>" for i in STATE["info"]]
+            [f"<span>version: {html_lib.escape(str(STATE['version']))}</span><br>"]
+            + [
+                f"<span>{html_lib.escape(str(i['label']))}: {html_lib.escape(str(i['value']))}</span><br>"
+                for i in STATE["info"]
+            ]
         )
         html = (
-            html.replace("{{hostname}}", STATE["hostname"])
+            html.replace("{{hostname}}", html_lib.escape(str(STATE["hostname"])))
             .replace("{{wifi}}", wifi_str)
-            .replace("{{ip}}", w["ip"])
+            .replace("{{ip}}", html_lib.escape(str(w["ip"])))
             .replace("{{device_info}}", dev_info)
             .replace("{{close_ap_btn_disabled}}", "" if STATE["ap_active"] else "disabled")
         )
@@ -81,6 +86,7 @@ class PortalMockHandler(BaseHTTPRequestHandler):
                 "info": STATE["info"],
             }).encode("utf8")),
             "/wifi-scan-results": ("application/json", lambda: json.dumps({
+                "is_scanning": False,
                 "n_networks": len(STATE["networks"]),
                 "networks": STATE["networks"],
             }).encode("utf8")),
