@@ -3,6 +3,7 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <string.h>
+#include <strings.h>
 #include <string>
 
 #include "../portal/iizi_portal.h"
@@ -43,14 +44,16 @@ bool iizi_http_read_body(httpd_req_t *req, std::string &out, size_t max_len) {
   }
   out.assign(static_cast<size_t>(req->content_len), '\0');
   size_t received = 0;
+  int timeouts    = 0;
   while (received < static_cast<size_t>(req->content_len)) {
     const int ret =
         httpd_req_recv(req, &out[received],
                        static_cast<size_t>(req->content_len) - received);
     if (ret <= 0) {
-      if (ret == HTTPD_SOCK_ERR_TIMEOUT) continue;
+      if (ret == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts <= 2) continue;
       return false;
     }
+    timeouts = 0;
     received += static_cast<size_t>(ret);
   }
   return true;
@@ -99,8 +102,13 @@ static bool captive_redirect_if_needed(httpd_req_t *req) {
   char ap_ip[24] = {};
   if (!get_ap_ip_str(ap_ip, sizeof(ap_ip))) return false;
 
-  if (strcmp(host_buf, hostname) == 0 || strcmp(host_buf, mdns_host) == 0 ||
-      strcmp(host_buf, ap_ip) == 0) {
+  char sta_ip[24]    = {};
+  const bool has_sta = iizi_wifi_get_ip_str(sta_ip, sizeof(sta_ip));
+
+  if (strcasecmp(host_buf, hostname) == 0 ||
+      strcasecmp(host_buf, mdns_host) == 0 ||
+      strcmp(host_buf, ap_ip) == 0 ||
+      (has_sta && strcmp(host_buf, sta_ip) == 0)) {
     return false;
   }
 
@@ -135,8 +143,10 @@ static esp_err_t GET_index_handler(httpd_req_t *req) {
   iizi_wifi_get_ip_str(ip_buf, sizeof(ip_buf));
   replace_all(html, "{{ip}}", ip_buf);
   replace_all(html, "{{device_info}}", iizi_render_device_info_html());
+  const bool can_close_ap =
+      iizi_portal_is_open() && wcs_stored_credentials_count() > 0;
   replace_all(html, "{{close_ap_btn_disabled}}",
-              iizi_portal_is_open() ? "" : "disabled");
+              can_close_ap ? "" : "disabled");
 
   add_cors_headers(req);
   httpd_resp_set_type(req, HTTP_CONTENT_TYPE_HTML);
@@ -144,13 +154,19 @@ static esp_err_t GET_index_handler(httpd_req_t *req) {
 }
 
 static esp_err_t POST_close_handler(httpd_req_t *req) {
+  if (wcs_stored_credentials_count() == 0) {
+    return iizi_http_send_status(req, "409 Conflict",
+                                 "cannot close AP without saved credentials");
+  }
+  esp_err_t err = iizi_http_send_status(req, "200 OK", "ok");
   iizi_task_request_portal_close();
-  return iizi_http_send_status(req, "200 OK", "ok");
+  return err;
 }
 
 static esp_err_t POST_reset_handler(httpd_req_t *req) {
+  esp_err_t err = iizi_http_send_status(req, "200 OK", "ok");
   iizi_task_request_device_reset();
-  return iizi_http_send_status(req, "200 OK", "ok");
+  return err;
 }
 
 static esp_err_t HTTP_404_handler(httpd_req_t *req, httpd_err_code_t /*err*/) {

@@ -43,6 +43,8 @@
             "tests/**",
             "examples/**",
             "platformio.ini",
+            "CMakeLists.txt",
+            "sdkconfig.*",
             "prepare_html.py",
             "Dockerfile",
             ".dockerignore",

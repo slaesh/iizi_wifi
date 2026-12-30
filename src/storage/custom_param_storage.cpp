@@ -110,14 +110,14 @@ bool cps_save() {
     return false;
   }
 
-  err = nvs_set_str(handle, NVS_KEY, payload.c_str());
+  err = nvs_set_blob(handle, NVS_KEY, payload.data(), payload.size());
   if (err == ESP_OK) {
     err = nvs_commit(handle);
   }
   nvs_close(handle);
 
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_set_str/commit failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "nvs_set_blob/commit failed: %s", esp_err_to_name(err));
     return false;
   }
 
@@ -163,18 +163,27 @@ bool cps_read() {
   }
 
   size_t required = 0;
-  err = nvs_get_str(handle, NVS_KEY, nullptr, &required);
+  bool is_blob    = true;
+  err             = nvs_get_blob(handle, NVS_KEY, nullptr, &required);
+  if (err == ESP_ERR_NVS_TYPE_MISMATCH) {
+    is_blob = false;
+    err     = nvs_get_str(handle, NVS_KEY, nullptr, &required);
+  }
   if (err != ESP_OK || required == 0) {
     nvs_close(handle);
     return false;
   }
 
   std::string payload(required, '\0');
-  err = nvs_get_str(handle, NVS_KEY, &payload[0], &required);
+  err = is_blob ? nvs_get_blob(handle, NVS_KEY, &payload[0], &required)
+                : nvs_get_str(handle, NVS_KEY, &payload[0], &required);
   nvs_close(handle);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_get_str failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "nvs read failed: %s", esp_err_to_name(err));
     return false;
+  }
+  if (!is_blob && required > 0 && payload[required - 1] == '\0') {
+    payload.resize(required - 1);
   }
 
   JsonDocument json;

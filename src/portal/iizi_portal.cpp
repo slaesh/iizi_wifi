@@ -43,25 +43,32 @@ bool iizi_portal_is_open() {
 void iizi_portal_open(uint32_t /*timeout*/) {
   if (iizi_portal_is_open()) return;
 
-  wifi_mode_t mode = WIFI_MODE_NULL;
-  esp_wifi_get_mode(&mode);
-  const wifi_mode_t next_mode =
-      (mode == WIFI_MODE_STA) ? WIFI_MODE_APSTA : WIFI_MODE_AP;
+  // Always use APSTA so WiFi scans work reliably while the portal is open.
+  const wifi_mode_t next_mode = WIFI_MODE_APSTA;
 
   char ap_ssid[33] = {};
   snprintf(ap_ssid, sizeof(ap_ssid), "iizi_%s", iizi_portal_hostname);
+  const size_t ap_ssid_len = strnlen(ap_ssid, sizeof(wifi_config_t::ap.ssid));
 
   wifi_config_t ap_cfg = {};
-  strncpy(reinterpret_cast<char *>(ap_cfg.ap.ssid), ap_ssid,
-          sizeof(ap_cfg.ap.ssid) - 1);
-  ap_cfg.ap.ssid_len       = static_cast<uint8_t>(strlen(ap_ssid));
+  memcpy(ap_cfg.ap.ssid, ap_ssid, ap_ssid_len);
+  ap_cfg.ap.ssid_len       = static_cast<uint8_t>(ap_ssid_len);
   ap_cfg.ap.max_connection = 4;
   ap_cfg.ap.authmode       = WIFI_AUTH_OPEN;
 
   ESP_LOGI(TAG, "opening AP '%s' (mode=%d)", ap_ssid, next_mode);
-  esp_wifi_set_mode(next_mode);
-  esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
-  esp_wifi_start();
+  esp_err_t err = esp_wifi_set_mode(next_mode);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_wifi_set_mode(APSTA) failed: %s", esp_err_to_name(err));
+  }
+  err = esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_wifi_set_config(AP) failed: %s", esp_err_to_name(err));
+  }
+  err = esp_wifi_start();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_wifi_start failed: %s", esp_err_to_name(err));
+  }
 
   dns_server_init();
   webserver_start();

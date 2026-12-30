@@ -16,6 +16,7 @@ void iizi_wifi_mng_init(const char *hostname, bool start_webserver) {
   iizi_portal_set_hostname(hostname);
 
   wcs_init();
+  iizi_wifi_disable_driver_nvs();
 
   iizi_wifi_start_sta();
 

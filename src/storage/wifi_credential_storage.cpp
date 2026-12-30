@@ -171,6 +171,9 @@ bool wcs_read() {
     ESP_LOGE(TAG, "nvs_get_str failed: %s", esp_err_to_name(err));
     return false;
   }
+  if (required > 0 && payload[required - 1] == '\0') {
+    payload.resize(required - 1);
+  }
 
   JsonDocument json;
   const auto deserialize_error = deserializeJson(json, payload);
@@ -206,36 +209,29 @@ static void wcs_add_credentials(const char *ssid, const char *pass) {
 
 void wcs_init() {
   wcs_ensure_mutex();
-  const bool has_wcs_file = FileFS.exists(WCS_FILE);
-  if (has_wcs_file) {
-    wcs_read();
-  }
+  const bool has_nvs_creds = wcs_read();
 
-  const auto n_creds_stored = wcs_stored_credentials_count();
-  Serial.printf("wcs_init(): found %d stored credentials\n", n_creds_stored);
+  // Only import legacy ESP-IDF NVS STA config when our own NVS key does not
+  // exist yet, so user-deleted credentials are not resurrected on reboot.
+  if (!has_nvs_creds) {
+    wifi_config_t conf = {};
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
+      char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
+      char pass_buf[MAX_WIFI_PASS_LEN + 1] = {};
+      memcpy(ssid_buf, conf.sta.ssid,
+             strnlen(reinterpret_cast<const char *>(conf.sta.ssid),
+                     sizeof(conf.sta.ssid)));
+      memcpy(pass_buf, conf.sta.password,
+             strnlen(reinterpret_cast<const char *>(conf.sta.password),
+                     sizeof(conf.sta.password)));
 
-  // Only import legacy ESP-stored credentials on first run when no WCS file
-  // exists yet, so user-deleted credentials are not resurrected on reboot.
-  if (has_wcs_file) return;
-
-  // Import existing ESP-IDF NVS STA config if present and not yet stored
-  wifi_config_t conf = {};
-  if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
-    char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
-    char pass_buf[MAX_WIFI_PASS_LEN + 1] = {};
-    memcpy(ssid_buf, conf.sta.ssid,
-           strnlen(reinterpret_cast<const char *>(conf.sta.ssid),
-                   sizeof(conf.sta.ssid)));
-    memcpy(pass_buf, conf.sta.password,
-           strnlen(reinterpret_cast<const char *>(conf.sta.password),
-                   sizeof(conf.sta.password)));
-
-    if (ssid_buf[0] != '\0' &&
-        wcs_stored_credentials_count() < MAX_WIFI_CREDENTIALS &&
-        !wcs_creds_already_stored(ssid_buf, pass_buf)) {
-      ESP_LOGI(TAG, "importing existing STA credential '%s'", ssid_buf);
-      wcs_add_credentials(ssid_buf, pass_buf);
-      wcs_save();
+      if (ssid_buf[0] != '\0' &&
+          wcs_stored_credentials_count() < MAX_WIFI_CREDENTIALS &&
+          !wcs_creds_already_stored(ssid_buf, pass_buf)) {
+        ESP_LOGI(TAG, "importing existing STA credential '%s'", ssid_buf);
+        wcs_add_credentials(ssid_buf, pass_buf);
+        wcs_save();
+      }
     }
   }
 

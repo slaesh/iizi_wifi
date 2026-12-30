@@ -26,39 +26,9 @@ static esp_err_t GET_wifi_page(httpd_req_t *req) {
 static esp_err_t GET_wifi_scan_results_handler(httpd_req_t *req) {
   const bool is_scanning = iizi_wifi_is_scanning();
 
-  struct ScannedNet {
-    std::string ssid;
-    int8_t rssi;
-  };
-  std::vector<ScannedNet> unique_nets;
-
+  std::vector<t_iizi_scanned_net> unique_nets;
   if (!is_scanning) {
-    uint16_t ap_count = 0;
-    if (esp_wifi_scan_get_ap_num(&ap_count) == ESP_OK && ap_count > 0) {
-      std::vector<wifi_ap_record_t> records(ap_count);
-      if (esp_wifi_scan_get_ap_records(&ap_count, records.data()) == ESP_OK) {
-        unique_nets.reserve(ap_count);
-        for (uint16_t i = 0; i < ap_count; ++i) {
-          const char *raw_ssid = reinterpret_cast<const char *>(records[i].ssid);
-          const size_t slen    = strnlen(raw_ssid, sizeof(records[i].ssid));
-          if (slen == 0) continue;
-          std::string ssid(raw_ssid, slen);
-          const int8_t rssi = records[i].rssi;
-
-          bool merged = false;
-          for (auto &existing : unique_nets) {
-            if (existing.ssid == ssid) {
-              if (rssi > existing.rssi) existing.rssi = rssi;
-              merged = true;
-              break;
-            }
-          }
-          if (!merged) {
-            unique_nets.push_back({std::move(ssid), rssi});
-          }
-        }
-      }
-    }
+    iizi_wifi_get_scan_results(unique_nets);
   }
 
   JsonDocument json;
