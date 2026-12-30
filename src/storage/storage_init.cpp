@@ -1,20 +1,26 @@
-#define __STORAGE_INIT_C__
+#include "storage_init.h"
 
-#include <LittleFS.h>
+#include <esp_err.h>
+#include <esp_log.h>
+#include <nvs_flash.h>
 
-#include "FS.h"
-
-#define FileFS LittleFS
+static const char *TAG = "iizi_storage";
 
 bool storage_init() {
-  const auto fsInitOk = FileFS.begin(true);
-  if (fsInitOk) return true;
+  esp_err_t ret = nvs_flash_init();
+  if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
+      ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_LOGW(TAG, "NVS partition truncated/new version, erasing...");
+    ret = nvs_flash_erase();
+    if (ret != ESP_OK) {
+      ESP_LOGE(TAG, "nvs_flash_erase failed: %s", esp_err_to_name(ret));
+      return false;
+    }
+    ret = nvs_flash_init();
+  }
 
-  Serial.println(F("LittleFS mount failed! Already tried formatting."));
-
-  if (!FileFS.begin()) {
-    vTaskDelay(100 / portTICK_PERIOD_MS);
-    Serial.println(F("LittleFS init failed! Continuing without persistent storage."));
+  if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(ret));
     return false;
   }
 

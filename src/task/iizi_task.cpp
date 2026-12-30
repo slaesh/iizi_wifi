@@ -1,15 +1,17 @@
-
 #include "iizi_task.h"
 
 #include <atomic>
+#include <esp_log.h>
+#include <esp_system.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "../portal/iizi_portal.h"
 #include "../storage/wifi_credential_storage.h"
 #include "../wifi/iizi_wifi.h"
-#include "WiFi.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "is_timer_expired.h"
+
+static const char *TAG = "iizi_task";
 
 static std::atomic<bool> s_portal_should_open{false};
 static std::atomic<uint32_t> s_portal_open_timeout_ms{0};
@@ -20,6 +22,10 @@ static std::atomic<bool> s_device_should_reset{false};
 
 static uint32_t s_active_portal_timeout_ms = 0;
 static uint32_t s_portal_opened_at_ms      = 0;
+
+static uint32_t now_ms() {
+  return static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+}
 
 void iizi_task_request_portal_open(uint32_t timeout_ms) {
   s_portal_open_timeout_ms.store(timeout_ms, std::memory_order_relaxed);
@@ -47,7 +53,6 @@ bool iizi_task_is_wifi_scan_requested() {
 }
 
 static void handle_portal_close_request() {
-  // no creds stored yet? leave it open no matter what! =)
   if (wcs_stored_credentials_count() <= 0) return;
 
   s_active_portal_timeout_ms = 0;
@@ -56,66 +61,57 @@ static void handle_portal_close_request() {
 }
 
 static void check_portal_not_used() {
-  static TickTimer close_ap_timer = TickTimer(60000);
-  const auto now                  = millis();
+  constexpr uint32_t CLOSE_AP_IDLE_MS = 60000;
+  static uint32_t last_active_ms      = 0;
+  const uint32_t now                  = now_ms();
 
-  // portal closed? nothing to do here..
   if (!iizi_portal_is_open()) {
     s_active_portal_timeout_ms = 0;
-    close_ap_timer.reset(now);
+    last_active_ms             = now;
     return;
   }
 
-  // clients connected? reset timer and leave for now!
   if (iizi_portal_clients_connected() > 0) {
-    close_ap_timer.reset(now);
+    last_active_ms = now;
     if (s_active_portal_timeout_ms > 0) {
       s_portal_opened_at_ms = now;
     }
     return;
   }
 
-  // no creds stored yet?
   if (wcs_stored_credentials_count() <= 0) {
-    close_ap_timer.reset(now);
+    last_active_ms = now;
     return;
   }
 
-  // Explicit portal timeout requested via iizi_wifi_mng_open_portal(timeout)
   if (s_active_portal_timeout_ms > 0) {
     if ((now - s_portal_opened_at_ms) >= s_active_portal_timeout_ms) {
-      Serial.println("portal timeout expired, closing AP");
+      ESP_LOGI(TAG, "portal timeout expired, closing AP");
       s_active_portal_timeout_ms = 0;
       s_portal_should_close.store(true, std::memory_order_release);
     }
     return;
   }
 
-  // WiFi not connected? reset timer and leave..
-  if (WiFi.status() != WL_CONNECTED) {
-    close_ap_timer.reset(now);
+  if (!iizi_wifi_is_connected()) {
+    last_active_ms = now;
     return;
   }
 
-  // timer still ticking?
-  if (close_ap_timer.isTicking(now)) return;
-  close_ap_timer.reset(now);
+  if ((now - last_active_ms) < CLOSE_AP_IDLE_MS) return;
+  last_active_ms = now;
 
-  Serial.println("time to close the AP.. ;)");
-
-  // AP open, no one connected, WiFi status seems fine
-  // .. and our timer is expired?
-  // => lets close the portal
+  ESP_LOGI(TAG, "closing idle AP");
   s_portal_should_close.store(true, std::memory_order_release);
 }
 
-static void iizi_task(void *_) {
+static void iizi_task(void * /*arg*/) {
   if (wcs_stored_credentials_count() == 0) {
     iizi_portal_open();
   }
 
   for (;;) {
-    vTaskDelay(10 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(10));
 
     if (s_wifi_should_reconnect.exchange(false, std::memory_order_acq_rel)) {
       iizi_wifi_trigger_reconnect();
@@ -136,13 +132,13 @@ static void iizi_task(void *_) {
       const uint32_t timeout =
           s_portal_open_timeout_ms.load(std::memory_order_relaxed);
       s_active_portal_timeout_ms = timeout;
-      s_portal_opened_at_ms      = millis();
+      s_portal_opened_at_ms      = now_ms();
       iizi_portal_open(timeout);
     }
 
     if (s_device_should_reset.exchange(false, std::memory_order_acq_rel)) {
-      vTaskDelay(200 / portTICK_PERIOD_MS);
-      ESP.restart();
+      vTaskDelay(pdMS_TO_TICKS(200));
+      esp_restart();
     }
   }
 }
@@ -151,5 +147,5 @@ static std::atomic<bool> s_task_created{false};
 
 void iizi_create_task() {
   if (s_task_created.exchange(true, std::memory_order_acq_rel)) return;
-  xTaskCreate(iizi_task, "iizi", 1024 * 6, NULL, 1, NULL);
+  xTaskCreate(iizi_task, "iizi", 1024 * 6, nullptr, 1, nullptr);
 }

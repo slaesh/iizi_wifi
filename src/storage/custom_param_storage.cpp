@@ -1,16 +1,15 @@
-#define __CUSTOM_PARAM_STORAGE_C__
-
 #include "custom_param_storage.h"
 
-#include <LittleFS.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <nvs.h>
 #include <string.h>
+#include <string>
 
-#include "FS.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-
-#define FileFS   LittleFS
-#define CPS_FILE F("/__iizi.cps")
+static const char *TAG     = "iizi_cps";
+static const char *NVS_NS  = "iizi_cps";
+static const char *NVS_KEY = "params";
 
 static SemaphoreHandle_t cps_mutex = nullptr;
 static portMUX_TYPE cps_init_mux   = portMUX_INITIALIZER_UNLOCKED;
@@ -44,13 +43,13 @@ struct CpsLock {
   }
 };
 
-static t_iizi_app_parameter *user_parameters = NULL;
+static t_iizi_app_parameter *user_parameters = nullptr;
 static uint16_t n_custom_params              = 0;
 
 uint16_t cps_custom_parameter_count() { return n_custom_params; }
 
 void cps_init(t_iizi_app_parameter *params, const uint16_t n_params,
-              boolean read_config) {
+              bool read_config) {
   cps_ensure_mutex();
   {
     CpsLock lock;
@@ -63,18 +62,16 @@ void cps_init(t_iizi_app_parameter *params, const uint16_t n_params,
   }
 }
 
-boolean cps_to_json_array(JsonArray json_array) {
+bool cps_to_json_array(JsonArray json_array) {
   CpsLock lock;
-  // nothing to do
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
     JsonArray a  = json_array.add<JsonArray>();
     // order of entries needs to be [key, val, type, max_length, label]
     a.add(p.key ? p.key : "");
-    // copy mutable value so JsonDocument owns a snapshot after lock release
-    a.add(String(p.value ? p.value : ""));
+    a.add(std::string(p.value ? p.value : ""));
     a.add(p.type ? p.type : "str");
     a.add(p.max_length);
     a.add(p.label ? p.label : "");
@@ -83,65 +80,67 @@ boolean cps_to_json_array(JsonArray json_array) {
   return true;
 }
 
-boolean cps_save() {
+bool cps_save() {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
 
   JsonDocument json;
   JsonArray params_array = json.to<JsonArray>();
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
-    if (p.key == NULL) continue;
+    if (p.key == nullptr) continue;
     JsonArray a = params_array.add<JsonArray>();
     a.add(p.key);
-    a.add(String(p.value ? p.value : ""));
+    a.add(std::string(p.value ? p.value : ""));
   }
 
   if (json.overflowed()) {
-    Serial.println("cps_save(): JSON document overflowed!");
+    ESP_LOGE(TAG, "JSON document overflowed");
     return false;
   }
 
-  File f = FileFS.open(CPS_FILE, "w", true);
-  if (!f) {
-    Serial.println("cps_save(): FAILED to open file for writing!");
+  std::string payload;
+  serializeJson(json, payload);
+
+  nvs_handle_t handle;
+  esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
     return false;
   }
 
-  const auto n_bytes_written = serializeJson(json, f);
+  err = nvs_set_str(handle, NVS_KEY, payload.c_str());
+  if (err == ESP_OK) {
+    err = nvs_commit(handle);
+  }
+  nvs_close(handle);
 
-  f.flush();
-  f.close();
-
-  if (n_bytes_written == 0) {
-    Serial.println(
-        "cps_save(): FAILED to write any bytes (JSON too large or disk full)");
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "nvs_set_str/commit failed: %s", esp_err_to_name(err));
     return false;
   }
 
-  Serial.printf("cps_save(): %u bytes written successfully\n",
-                static_cast<unsigned>(n_bytes_written));
-
+  ESP_LOGI(TAG, "saved %u bytes to NVS", static_cast<unsigned>(payload.size()));
   return true;
 }
 
-boolean cps_read_from_array(const JsonArray &custom_params_key_values) {
+bool cps_read_from_array(const JsonArray &custom_params_key_values) {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
   if (custom_params_key_values.size() == 0) return true;
 
-  for (auto key_value : custom_params_key_values) {
+  for (JsonVariantConst key_value : custom_params_key_values) {
     if (key_value.size() != 2) continue;
 
     const char *key = key_value[0].as<const char *>();
     const char *val = key_value[1].as<const char *>();
-    if (key == NULL) continue;
-    if (val == NULL) val = "";
+    if (key == nullptr) continue;
+    if (val == nullptr) val = "";
 
     for (uint16_t i = 0; i < n_custom_params; ++i) {
       const auto p = user_parameters + i;
-      if (p->key == NULL || p->value == NULL) continue;
+      if (p->key == nullptr || p->value == nullptr) continue;
       if (strcmp(key, p->key) != 0) continue;
 
       char *cur_val = const_cast<char *>(p->value);
@@ -153,43 +152,51 @@ boolean cps_read_from_array(const JsonArray &custom_params_key_values) {
   return true;
 }
 
-boolean cps_read() {
+bool cps_read() {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return false;
+  if (user_parameters == nullptr || n_custom_params == 0) return false;
 
-  File f = FileFS.open(CPS_FILE, "r");
-  if (!f) {
-    Serial.println("cps_read(): cant open file??");
+  nvs_handle_t handle;
+  esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
+  if (err != ESP_OK) {
+    return false;
+  }
+
+  size_t required = 0;
+  err = nvs_get_str(handle, NVS_KEY, nullptr, &required);
+  if (err != ESP_OK || required == 0) {
+    nvs_close(handle);
+    return false;
+  }
+
+  std::string payload(required, '\0');
+  err = nvs_get_str(handle, NVS_KEY, &payload[0], &required);
+  nvs_close(handle);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "nvs_get_str failed: %s", esp_err_to_name(err));
     return false;
   }
 
   JsonDocument json;
-
-  const auto deserialize_error = deserializeJson(json, f);
-  f.close();
-
+  const auto deserialize_error = deserializeJson(json, payload);
   if (deserialize_error) {
-    Serial.print(F("cps_read(): deserializeJson() failed with code "));
-    Serial.println(deserialize_error.f_str());
-
+    ESP_LOGE(TAG, "deserializeJson failed: %s", deserialize_error.c_str());
     return false;
   }
 
-  const auto custom_params_key_values = json.as<JsonArray>();
-  return cps_read_from_array(custom_params_key_values);
+  return cps_read_from_array(json.as<JsonArray>());
 }
 
 const char *iizi_get_parameter_value(const char *param_key) {
-  if (param_key == NULL) return NULL;
+  if (param_key == nullptr) return nullptr;
   CpsLock lock;
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters + i;
-    if (p->key == NULL) continue;
+    if (p->key == nullptr) continue;
     if (strcmp(param_key, p->key) != 0) continue;
-
     return p->value;
   }
 
-  return NULL;
+  return nullptr;
 }

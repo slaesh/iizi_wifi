@@ -18,14 +18,10 @@
     "license": "MIT",
     "homepage": "https://slae.sh",
     "dependencies": {
-        "ESPAsyncDNSServer": "https://github.com/hunter-nl/ESPAsyncDNSServer",
-        "bblanchon/ArduinoJson": "^7.0.0",
-        "slaesh/is_timer_expired": "^1.0.1",
-        "ESP32Async/AsyncTCP": "*",
-        "ESP32Async/ESPAsyncWebServer": "*"
+        "bblanchon/ArduinoJson": "^7.0.0"
     },
     "frameworks": [
-        "arduino"
+        "espidf"
     ],
     "platforms": [
         "espressif32"

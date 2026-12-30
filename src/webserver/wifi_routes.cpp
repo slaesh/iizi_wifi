@@ -1,64 +1,69 @@
-
-#define __WIFI_ROUTES_C__
-
 #include "wifi_routes.h"
 
 #include <ArduinoJson.h>
-#include <WiFi.h>
+#include <esp_log.h>
+#include <esp_wifi.h>
+#include <string.h>
+#include <string>
 #include <vector>
 
 #include "../storage/wifi_credential_storage.h"
 #include "../task/iizi_task.h"
 #include "../wifi/iizi_wifi.h"
-#include "AsyncJson.h"
 #include "html/html.h"
+#include "webserver.h"
 #include "webserver_config.h"
 
-void GET_wifi_page(AsyncWebServerRequest *request) {
-  auto *response = request->beginResponse(200, HTTP_CONTENT_TYPE_HTML,
-                                          WIFI_HTML_GZ, WIFI_HTML_GZ_LEN);
-  response->addHeader("Content-Encoding", "gzip");
-  request->send(response);
+static const char *TAG = "iizi_wifi_routes";
+
+static esp_err_t GET_wifi_page(httpd_req_t *req) {
+  httpd_resp_set_type(req, HTTP_CONTENT_TYPE_HTML);
+  httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+  return httpd_resp_send(req, reinterpret_cast<const char *>(WIFI_HTML_GZ),
+                         WIFI_HTML_GZ_LEN);
 }
 
-void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
+static esp_err_t GET_wifi_scan_results_handler(httpd_req_t *req) {
   const bool is_scanning = iizi_wifi_is_scanning();
-  int16_t raw_networks   = WiFi.scanComplete();
-  if (raw_networks < 0 || is_scanning) {
-    raw_networks = 0;
-  }
 
   struct ScannedNet {
-    String ssid;
-    int32_t rssi;
+    std::string ssid;
+    int8_t rssi;
   };
   std::vector<ScannedNet> unique_nets;
-  unique_nets.reserve(raw_networks);
 
-  for (int16_t i = 0; i < raw_networks; ++i) {
-    String ssid = WiFi.SSID(i);
-    if (ssid.isEmpty()) continue;
-    const int32_t rssi = WiFi.RSSI(i);
+  if (!is_scanning) {
+    uint16_t ap_count = 0;
+    if (esp_wifi_scan_get_ap_num(&ap_count) == ESP_OK && ap_count > 0) {
+      std::vector<wifi_ap_record_t> records(ap_count);
+      if (esp_wifi_scan_get_ap_records(&ap_count, records.data()) == ESP_OK) {
+        unique_nets.reserve(ap_count);
+        for (uint16_t i = 0; i < ap_count; ++i) {
+          const char *raw_ssid = reinterpret_cast<const char *>(records[i].ssid);
+          const size_t slen    = strnlen(raw_ssid, sizeof(records[i].ssid));
+          if (slen == 0) continue;
+          std::string ssid(raw_ssid, slen);
+          const int8_t rssi = records[i].rssi;
 
-    bool merged = false;
-    for (auto &existing : unique_nets) {
-      if (existing.ssid == ssid) {
-        if (rssi > existing.rssi) {
-          existing.rssi = rssi;
+          bool merged = false;
+          for (auto &existing : unique_nets) {
+            if (existing.ssid == ssid) {
+              if (rssi > existing.rssi) existing.rssi = rssi;
+              merged = true;
+              break;
+            }
+          }
+          if (!merged) {
+            unique_nets.push_back({std::move(ssid), rssi});
+          }
         }
-        merged = true;
-        break;
       }
-    }
-    if (!merged) {
-      unique_nets.push_back({ssid, rssi});
     }
   }
 
-  const size_t n_unique = unique_nets.size();
   JsonDocument json;
   json["is_scanning"] = is_scanning;
-  json["n_networks"]  = n_unique;
+  json["n_networks"]  = unique_nets.size();
 
   JsonArray networks = json["networks"].to<JsonArray>();
   for (const auto &net : unique_nets) {
@@ -67,61 +72,83 @@ void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
     tmp_arr.add(net.rssi);
   }
 
-  const auto response = request->beginResponseStream(HTTP_CONTENT_TYPE_JSON);
-  serializeJson(json, *response);
-  request->send(response);
+  std::string out;
+  serializeJson(json, out);
+  return iizi_http_send_json(req, out);
 }
 
-void GET_wifi_query_handler(AsyncWebServerRequest *request) {
+static esp_err_t POST_wifi_start_scan_handler(httpd_req_t *req) {
+  iizi_task_request_wifi_scan();
+  return iizi_http_send_status(req, "200 OK", "ok");
+}
+
+static esp_err_t GET_wifi_query_handler(httpd_req_t *req) {
   JsonDocument json;
-
   JsonArray credentials = json["credentials"].to<JsonArray>();
-
   wcs_to_json_array(credentials);
-
   json["n_credentials"] = credentials.size();
 
-  const auto response = request->beginResponseStream(HTTP_CONTENT_TYPE_JSON);
-  serializeJson(json, *response);
-  request->send(response);
+  std::string out;
+  serializeJson(json, out);
+  return iizi_http_send_json(req, out);
 }
 
-void wifi_routes_add(AsyncWebServer &webserver) {
-  webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi", HTTP_GET, GET_wifi_page);
+static esp_err_t POST_wifi_save_handler(httpd_req_t *req) {
+  std::string body;
+  if (!iizi_http_read_body(req, body, 2048)) {
+    return iizi_http_send_status(req, "400 Bad Request", "invalid body");
+  }
 
-  webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi-scan-results", HTTP_GET,
-               GET_wifi_scan_results_handler);
+  JsonDocument doc;
+  const auto err = deserializeJson(doc, body);
+  if (err) {
+    ESP_LOGE(TAG, "/wifi-save JSON error: %s", err.c_str());
+    return iizi_http_send_status(req, "400 Bad Request", "invalid json");
+  }
 
-  webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi-start-scan", HTTP_POST,
-               [](AsyncWebServerRequest *request) {
-                 iizi_task_request_wifi_scan();
-                 request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
-               });
+  JsonArray creds = doc["creds"].as<JsonArray>();
+  if (creds.isNull()) {
+    return iizi_http_send_status(req, "400 Bad Request", "missing creds array");
+  }
 
-  webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi-query", HTTP_GET,
-               GET_wifi_query_handler);
+  ESP_LOGI(TAG, "/wifi-save: creds size=%u",
+           static_cast<unsigned>(creds.size()));
 
-  auto *save_handler = new AsyncCallbackJsonWebHandler(
-      EAF_WM_WEBSERVER_PREFIX "/wifi-save",
-      [](AsyncWebServerRequest *request, JsonVariant &json) {
-        auto creds = json["creds"].as<JsonArray>();
-        if (creds.isNull()) {
-          return request->send(400, HTTP_CONTENT_TYPE_TEXT,
-                               "missing creds array");
-        }
+  wcs_read_from_array(creds);
+  if (!wcs_save()) {
+    return iizi_http_send_status(req, "500 Internal Server Error",
+                                 "failed to save wifi credentials");
+  }
 
-        Serial.printf("/wifi-save: creds size: %u\n",
-                      static_cast<unsigned>(creds.size()));
+  iizi_task_request_wifi_reconnect();
+  return iizi_http_send_status(req, "200 OK", "ok");
+}
 
-        wcs_read_from_array(creds);
-        if (!wcs_save()) {
-          return request->send(500, HTTP_CONTENT_TYPE_TEXT,
-                               "failed to save wifi credentials");
-        }
+void wifi_routes_add(httpd_handle_t server) {
+  static const httpd_uri_t uris[] = {
+      {.uri = EAF_WM_WEBSERVER_PREFIX "/wifi",
+       .method = HTTP_GET,
+       .handler = GET_wifi_page,
+       .user_ctx = nullptr},
+      {.uri = EAF_WM_WEBSERVER_PREFIX "/wifi-scan-results",
+       .method = HTTP_GET,
+       .handler = GET_wifi_scan_results_handler,
+       .user_ctx = nullptr},
+      {.uri = EAF_WM_WEBSERVER_PREFIX "/wifi-start-scan",
+       .method = HTTP_POST,
+       .handler = POST_wifi_start_scan_handler,
+       .user_ctx = nullptr},
+      {.uri = EAF_WM_WEBSERVER_PREFIX "/wifi-query",
+       .method = HTTP_GET,
+       .handler = GET_wifi_query_handler,
+       .user_ctx = nullptr},
+      {.uri = EAF_WM_WEBSERVER_PREFIX "/wifi-save",
+       .method = HTTP_POST,
+       .handler = POST_wifi_save_handler,
+       .user_ctx = nullptr},
+  };
 
-        iizi_task_request_wifi_reconnect();
-        request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
-      });
-  save_handler->setMethod(HTTP_POST);
-  webserver.addHandler(save_handler);
+  for (const auto &uri : uris) {
+    httpd_register_uri_handler(server, &uri);
+  }
 }

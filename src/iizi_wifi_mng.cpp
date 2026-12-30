@@ -1,11 +1,5 @@
-#define __IIZI_WIFI_MNG_C__
-
 #include "iizi_wifi_mng.h"
 
-#include "ESPAsyncDNSServer.h"
-#include "ESPAsyncWebServer.h"
-#include <WiFi.h>
-#include "dns_server/dns_server.h"
 #include "portal/iizi_portal.h"
 #include "storage/custom_param_storage.h"
 #include "storage/storage_init.h"
@@ -14,18 +8,17 @@
 #include "webserver/webserver.h"
 #include "wifi/iizi_wifi.h"
 
-void iizi_wifi_mng_init(String hostname, bool start_webserver) {
-  // set hostname, needs to be done BEFORE we init the WiFi itself!
+void iizi_wifi_mng_init(const char *hostname, bool start_webserver) {
+  storage_init();
+  iizi_wifi_init();
+
+  // Set hostname AFTER netif init and BEFORE starting WiFi
   iizi_portal_set_hostname(hostname);
 
-  WiFi.begin();
-  WiFi.setSleep(false);
-
-  storage_init();
   wcs_init();
 
-  // set up our web server
-  webserver_init();
+  iizi_wifi_start_sta();
+
   if (start_webserver) {
     webserver_start();
   }
@@ -34,7 +27,7 @@ void iizi_wifi_mng_init(String hostname, bool start_webserver) {
 }
 
 void iizi_app_parameters(t_iizi_app_parameter *params, const uint16_t n_params,
-                         boolean read_config) {
+                         bool read_config) {
   cps_init(params, n_params, read_config);
 }
 
@@ -42,6 +35,6 @@ void iizi_wifi_mng_open_portal(uint32_t timeout) {
   iizi_task_request_portal_open(timeout);
 }
 
-AsyncWebServer *iizi_wifi_mng_webserver_instance() {
+httpd_handle_t iizi_wifi_mng_webserver_instance() {
   return webserver_instance();
 }
