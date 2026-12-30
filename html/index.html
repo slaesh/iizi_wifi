@@ -25,30 +25,35 @@
       const closeBtn = document.querySelector("#close_btn");
       const resetBtn = document.querySelector("#reset_btn");
 
+      const setStatus = (msg, isErr) => {
+        statusDiv.style.color = isErr ? "#b00020" : "#222";
+        statusDiv.textContent = msg;
+      };
+
       closeBtn.addEventListener("click", () => {
-        statusDiv.textContent = "";
+        setStatus("", false);
         fetch("/close", { method: "POST" })
           .then((r) => {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             closeBtn.disabled = true;
-            statusDiv.textContent = "AP closing...";
+            setStatus("AP closing...", false);
           })
           .catch((err) => {
-            statusDiv.textContent = `close failed: ${err.message}`;
+            setStatus(`close failed: ${err.message}`, true);
           });
       });
 
       resetBtn.addEventListener("click", () => {
         if (!confirm("Reset device?")) return;
-        statusDiv.textContent = "";
+        setStatus("", false);
         fetch("/reset", { method: "POST" })
           .then((r) => {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             resetBtn.disabled = true;
-            statusDiv.textContent = "device resetting...";
+            setStatus("device resetting...", false);
           })
           .catch((err) => {
-            statusDiv.textContent = `reset failed: ${err.message}`;
+            setStatus(`reset failed: ${err.message}`, true);
           });
       });
     </script>

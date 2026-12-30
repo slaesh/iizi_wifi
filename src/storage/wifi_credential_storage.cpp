@@ -15,10 +15,20 @@
 #define WCS_FILE F("/__iizi.wifi")
 
 static SemaphoreHandle_t wcs_mutex = nullptr;
+static portMUX_TYPE wcs_init_mux   = portMUX_INITIALIZER_UNLOCKED;
 
 static void wcs_ensure_mutex() {
   if (wcs_mutex == nullptr) {
-    wcs_mutex = xSemaphoreCreateRecursiveMutex();
+    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    portENTER_CRITICAL(&wcs_init_mux);
+    if (wcs_mutex == nullptr) {
+      wcs_mutex = m;
+      m         = nullptr;
+    }
+    portEXIT_CRITICAL(&wcs_init_mux);
+    if (m != nullptr) {
+      vSemaphoreDelete(m);
+    }
   }
 }
 
@@ -99,12 +109,6 @@ boolean wcs_to_json_array(const JsonArray &json_array) {
 
 boolean wcs_save() {
   WcsLock lock;
-  File f = FileFS.open(WCS_FILE, "w", true);
-  if (!f) {
-    Serial.println("wcs_save(): cant open file??");
-    return false;
-  }
-
   const auto json_size = wcs_calculate_json_array_size(true);
 
   DynamicJsonDocument json(json_size);
@@ -114,7 +118,12 @@ boolean wcs_save() {
 
   if (json.overflowed()) {
     Serial.println("wcs_save(): JSON document overflowed!");
-    f.close();
+    return false;
+  }
+
+  File f = FileFS.open(WCS_FILE, "w", true);
+  if (!f) {
+    Serial.println("wcs_save(): cant open file??");
     return false;
   }
 
@@ -289,15 +298,22 @@ void wcs_add_credentials(String ssid, String pass) {
 
 void wcs_init() {
   wcs_ensure_mutex();
-  wcs_read();
+  const bool has_wcs_file = FileFS.exists(WCS_FILE);
+  if (has_wcs_file) {
+    wcs_read();
+  }
+
+  const auto n_creds_stored = wcs_stored_credentials_count();
+  Serial.printf("wcs_init(): found %d stored credentials\n", n_creds_stored);
+
+  // Only import legacy ESP-stored credentials on first run when no WCS file
+  // exists yet, so user-deleted credentials are not resurrected on reboot.
+  if (has_wcs_file) return;
 
   const auto ssid = getStoredWiFiSSID();
   const auto pass = getStoredWiFiPass();
 
   Serial.printf("wcs_init(): ESP stored ssid='%s'\n", ssid.c_str());
-
-  const auto n_creds_stored = wcs_stored_credentials_count();
-  Serial.printf("wcs_init(): found %d stored credentials\n", n_creds_stored);
 
   if (ssid.isEmpty()) return;
   if (n_creds_stored >= MAX_WIFI_CREDENTIALS) return;

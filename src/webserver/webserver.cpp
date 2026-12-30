@@ -1,5 +1,6 @@
 
 #include "../portal/iizi_portal.h"
+#include "../storage/wifi_credential_storage.h"
 #include "../task/iizi_task.h"
 #include "ESPAsyncWebServer.h"
 #include <WiFi.h>
@@ -26,8 +27,9 @@ static bool already_redirected(AsyncWebServerRequest *request) {
   const String localIp     = request->client()->localIP().toString();
 
   // our hostname, mDNS hostname, or our local IP? no redirect needed
-  if (host == ourHostname || host == (ourHostname + ".local") ||
-      host == localIp) {
+  if (host.equalsIgnoreCase(ourHostname) ||
+      host.equalsIgnoreCase(ourHostname + ".local") ||
+      host.equalsIgnoreCase(localIp)) {
     return false;
   }
 
@@ -71,13 +73,19 @@ AsyncWebServer *webserver_init() {
     idxHtml.replace("{{wifi}}", wifi_info);
     idxHtml.replace("{{ip}}", WiFi.localIP().toString());
     idxHtml.replace("{{device_info}}", iizi_render_device_info_html());
+    const bool can_close_ap =
+        (WiFi.getMode() & WIFI_MODE_AP) && wcs_stored_credentials_count() > 0;
     idxHtml.replace("{{close_ap_btn_disabled}}",
-                    WiFi.getMode() & WIFI_MODE_AP ? "" : "disabled");
+                    can_close_ap ? "" : "disabled");
 
     request->send(200, HTTP_CONTENT_TYPE_HTML, idxHtml);
   });
 
   asyncWebserver.on("/close", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (wcs_stored_credentials_count() == 0) {
+      return request->send(409, HTTP_CONTENT_TYPE_TEXT,
+                           "cannot close AP without saved credentials");
+    }
     request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
     iizi_task_request_portal_close();
   });

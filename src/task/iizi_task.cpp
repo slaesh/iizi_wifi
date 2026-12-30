@@ -51,6 +51,7 @@ static void handle_portal_close_request() {
   if (wcs_stored_credentials_count() <= 0) return;
 
   s_active_portal_timeout_ms = 0;
+  vTaskDelay(150 / portTICK_PERIOD_MS);
   iizi_portal_close();
 }
 
@@ -81,11 +82,12 @@ static void check_portal_not_used() {
   }
 
   // Explicit portal timeout requested via iizi_wifi_mng_open_portal(timeout)
-  if (s_active_portal_timeout_ms > 0 &&
-      (now - s_portal_opened_at_ms) >= s_active_portal_timeout_ms) {
-    Serial.println("portal timeout expired, closing AP");
-    s_active_portal_timeout_ms = 0;
-    s_portal_should_close.store(true, std::memory_order_release);
+  if (s_active_portal_timeout_ms > 0) {
+    if ((now - s_portal_opened_at_ms) >= s_active_portal_timeout_ms) {
+      Serial.println("portal timeout expired, closing AP");
+      s_active_portal_timeout_ms = 0;
+      s_portal_should_close.store(true, std::memory_order_release);
+    }
     return;
   }
 
@@ -145,6 +147,9 @@ static void iizi_task(void *_) {
   }
 }
 
+static std::atomic<bool> s_task_created{false};
+
 void iizi_create_task() {
+  if (s_task_created.exchange(true, std::memory_order_acq_rel)) return;
   xTaskCreate(iizi_task, "iizi", 1024 * 6, NULL, 1, NULL);
 }

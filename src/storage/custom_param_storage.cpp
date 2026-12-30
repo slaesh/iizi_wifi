@@ -13,10 +13,20 @@
 #define CPS_FILE F("/__iizi.cps")
 
 static SemaphoreHandle_t cps_mutex = nullptr;
+static portMUX_TYPE cps_init_mux   = portMUX_INITIALIZER_UNLOCKED;
 
 static void cps_ensure_mutex() {
   if (cps_mutex == nullptr) {
-    cps_mutex = xSemaphoreCreateRecursiveMutex();
+    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    portENTER_CRITICAL(&cps_init_mux);
+    if (cps_mutex == nullptr) {
+      cps_mutex = m;
+      m         = nullptr;
+    }
+    portEXIT_CRITICAL(&cps_init_mux);
+    if (m != nullptr) {
+      vSemaphoreDelete(m);
+    }
   }
 }
 
@@ -123,12 +133,6 @@ boolean cps_save() {
   CpsLock lock;
   if (user_parameters == NULL || n_custom_params == 0) return true;
 
-  File f = FileFS.open(CPS_FILE, "w", true);
-  if (!f) {
-    Serial.println("cps_save(): FAILED to open file for writing!");
-    return false;
-  }
-
   const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
 
   DynamicJsonDocument json(json_doc_size);
@@ -144,7 +148,12 @@ boolean cps_save() {
 
   if (json.overflowed()) {
     Serial.println("cps_save(): JSON document overflowed!");
-    f.close();
+    return false;
+  }
+
+  File f = FileFS.open(CPS_FILE, "w", true);
+  if (!f) {
+    Serial.println("cps_save(): FAILED to open file for writing!");
     return false;
   }
 

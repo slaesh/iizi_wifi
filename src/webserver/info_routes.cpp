@@ -4,6 +4,7 @@
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <vector>
 
 #include "../iizi_device_info.h"
 #include "../portal/iizi_portal.h"
@@ -83,12 +84,15 @@ String iizi_render_device_info_html() {
 }
 
 static void GET_info_handler(AsyncWebServerRequest *request) {
+  std::vector<String> resolved_values;
+  resolved_values.reserve(s_n_infos);
   size_t string_bytes = 256;
   for (uint16_t i = 0; i < s_n_infos; ++i) {
     if (s_infos[i].key) string_bytes += strlen(s_infos[i].key) + 1;
     if (s_infos[i].label) string_bytes += strlen(s_infos[i].label) + 1;
-    const char *val = resolve_info_value(s_infos[i]);
-    string_bytes += strlen(val) + 1;
+    String val = resolve_info_value(s_infos[i]);
+    string_bytes += val.length() + 1;
+    resolved_values.push_back(std::move(val));
   }
 
   const size_t capacity = JSON_OBJECT_SIZE(8) + JSON_ARRAY_SIZE(s_n_infos) +
@@ -117,7 +121,7 @@ static void GET_info_handler(AsyncWebServerRequest *request) {
       JsonObject item = infoArr.createNestedObject();
       item["key"]     = s_infos[i].key ? s_infos[i].key : "";
       item["label"]   = s_infos[i].label ? s_infos[i].label : "";
-      item["value"]   = resolve_info_value(s_infos[i]);
+      item["value"]   = resolved_values[i];
     }
   }
 
