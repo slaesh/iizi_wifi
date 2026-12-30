@@ -15,8 +15,7 @@ typedef struct {
 extern t_wifi_credentials wifi_credentials[MAX_WIFI_CREDENTIALS];
 
 void wcs_init();
-uint32_t wcs_calculate_json_array_size(boolean including_memory_for_values);
-boolean wcs_to_json_array(const JsonArray &json_array);
+boolean wcs_to_json_array(JsonArray json_array);
 boolean wcs_read_from_array(const JsonArray &wifi_creds);
 boolean wcs_save();
 boolean wcs_read();

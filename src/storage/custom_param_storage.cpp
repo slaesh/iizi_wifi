@@ -63,60 +63,14 @@ void cps_init(t_iizi_app_parameter *params, const uint16_t n_params,
   }
 }
 
-uint32_t cps_calculate_key_value_json_array_size(
-    // needed for deserialization and owned string copies
-    boolean including_memory_for_values) {
-  CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return 0;
-
-  const auto base_size =
-      // parent array
-      JSON_ARRAY_SIZE(n_custom_params) +
-      // nested arrays (key, value)
-      JSON_ARRAY_SIZE(2) * n_custom_params;
-
-  if (!including_memory_for_values) {
-    return base_size;
-  }
-
-  uint32_t mem_for_key_and_values = 0;
-  for (uint16_t i = 0; i < n_custom_params; ++i) {
-    const auto &p = user_parameters[i];
-    mem_for_key_and_values += (p.key ? strlen(p.key) : 0) + 1;
-    mem_for_key_and_values += static_cast<uint32_t>(p.max_length) + 1;
-    mem_for_key_and_values += 16;
-  }
-
-  return base_size + mem_for_key_and_values;
-}
-
-uint32_t cps_calculate_full_json_array_size() {
-  CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return 0;
-
-  uint32_t value_mem = 0;
-  for (uint16_t i = 0; i < n_custom_params; ++i) {
-    const auto &p = user_parameters[i];
-    value_mem += static_cast<uint32_t>(p.max_length) + 1 + 16;
-  }
-
-  return
-      // parent array
-      JSON_ARRAY_SIZE(n_custom_params) +
-      // nested arrays (key, value, type, max_length, label)
-      JSON_ARRAY_SIZE(5) * n_custom_params +
-      // max_len + owned copies of mutable value strings
-      n_custom_params * sizeof(uint16_t) + value_mem;
-}
-
-boolean cps_to_json_array(const JsonArray &json_array) {
+boolean cps_to_json_array(JsonArray json_array) {
   CpsLock lock;
   // nothing to do
   if (user_parameters == NULL || n_custom_params == 0) return true;
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
-    const auto a = json_array.createNestedArray();
+    JsonArray a  = json_array.add<JsonArray>();
     // order of entries needs to be [key, val, type, max_length, label]
     a.add(p.key ? p.key : "");
     // copy mutable value so JsonDocument owns a snapshot after lock release
@@ -133,15 +87,13 @@ boolean cps_save() {
   CpsLock lock;
   if (user_parameters == NULL || n_custom_params == 0) return true;
 
-  const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
-
-  DynamicJsonDocument json(json_doc_size);
-  const auto params_array = json.to<JsonArray>();
+  JsonDocument json;
+  JsonArray params_array = json.to<JsonArray>();
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
     if (p.key == NULL) continue;
-    const auto a = params_array.createNestedArray();
+    JsonArray a = params_array.add<JsonArray>();
     a.add(p.key);
     a.add(String(p.value ? p.value : ""));
   }
@@ -211,9 +163,7 @@ boolean cps_read() {
     return false;
   }
 
-  const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
-
-  DynamicJsonDocument json(json_doc_size);
+  JsonDocument json;
 
   const auto deserialize_error = deserializeJson(json, f);
   f.close();

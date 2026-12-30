@@ -18,13 +18,10 @@ void GET_params_page(AsyncWebServerRequest *request) {
 }
 
 void GET_params_query_handler(AsyncWebServerRequest *request) {
-  const auto json_size = cps_calculate_full_json_array_size() +
-                         JSON_OBJECT_SIZE(2 /* params, n_params */) + 64;
+  JsonDocument json;
 
-  DynamicJsonDocument json(json_size);
-
-  json["n_params"]  = cps_custom_parameter_count();
-  const auto params = json.createNestedArray("params");
+  json["n_params"] = cps_custom_parameter_count();
+  JsonArray params = json["params"].to<JsonArray>();
   cps_to_json_array(params);
 
   const auto response = request->beginResponseStream(HTTP_CONTENT_TYPE_JSON);
@@ -56,8 +53,8 @@ void param_routes_add(AsyncWebServer &webserver) {
         }
 
         request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
-      },
-      4096);  // Increase buffer to 4KB
+      });
+  save_handler->setMaxContentLength(4096);  // Allow up to 4KB payloads
   save_handler->setMethod(HTTP_POST);
   webserver.addHandler(save_handler);
 }

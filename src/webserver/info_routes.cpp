@@ -86,18 +86,11 @@ String iizi_render_device_info_html() {
 static void GET_info_handler(AsyncWebServerRequest *request) {
   std::vector<String> resolved_values;
   resolved_values.reserve(s_n_infos);
-  size_t string_bytes = 256;
   for (uint16_t i = 0; i < s_n_infos; ++i) {
-    if (s_infos[i].key) string_bytes += strlen(s_infos[i].key) + 1;
-    if (s_infos[i].label) string_bytes += strlen(s_infos[i].label) + 1;
-    String val = resolve_info_value(s_infos[i]);
-    string_bytes += val.length() + 1;
-    resolved_values.push_back(std::move(val));
+    resolved_values.push_back(String(resolve_info_value(s_infos[i])));
   }
 
-  const size_t capacity = JSON_OBJECT_SIZE(8) + JSON_ARRAY_SIZE(s_n_infos) +
-                          s_n_infos * JSON_OBJECT_SIZE(3) + string_bytes;
-  DynamicJsonDocument doc(capacity);
+  JsonDocument doc;
 
   doc["hostname"]  = iizi_portal_get_hostname();
   doc["ap_active"] = (WiFi.getMode() & WIFI_MODE_AP) != 0;
@@ -106,7 +99,7 @@ static void GET_info_handler(AsyncWebServerRequest *request) {
     doc["version"] = s_fw_version;
   }
 
-  JsonObject wifi = doc.createNestedObject("wifi");
+  JsonObject wifi      = doc["wifi"].to<JsonObject>();
   const bool connected = WiFi.status() == WL_CONNECTED;
   wifi["connected"]    = connected;
   if (connected) {
@@ -116,9 +109,9 @@ static void GET_info_handler(AsyncWebServerRequest *request) {
   }
 
   if (s_n_infos > 0) {
-    JsonArray infoArr = doc.createNestedArray("info");
+    JsonArray infoArr = doc["info"].to<JsonArray>();
     for (uint16_t i = 0; i < s_n_infos; ++i) {
-      JsonObject item = infoArr.createNestedObject();
+      JsonObject item = infoArr.add<JsonObject>();
       item["key"]     = s_infos[i].key ? s_infos[i].key : "";
       item["label"]   = s_infos[i].label ? s_infos[i].label : "";
       item["value"]   = resolved_values[i];

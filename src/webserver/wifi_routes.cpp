@@ -55,24 +55,14 @@ void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
     }
   }
 
-  size_t ssid_bytes = 0;
-  for (const auto &net : unique_nets) {
-    ssid_bytes += net.ssid.length() + 1;
-  }
-
   const size_t n_unique = unique_nets.size();
-  const size_t json_size =
-      JSON_OBJECT_SIZE(3 /* is_scanning, n_networks, networks */) +
-      JSON_ARRAY_SIZE(n_unique) + n_unique * JSON_ARRAY_SIZE(2 /* ssid, rssi */) +
-      ssid_bytes + 64;
-
-  DynamicJsonDocument json(json_size);
+  JsonDocument json;
   json["is_scanning"] = is_scanning;
   json["n_networks"]  = n_unique;
 
-  const auto networks = json.createNestedArray("networks");
+  JsonArray networks = json["networks"].to<JsonArray>();
   for (const auto &net : unique_nets) {
-    const auto tmp_arr = networks.createNestedArray();
+    JsonArray tmp_arr = networks.add<JsonArray>();
     tmp_arr.add(net.ssid);
     tmp_arr.add(net.rssi);
   }
@@ -83,12 +73,9 @@ void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
 }
 
 void GET_wifi_query_handler(AsyncWebServerRequest *request) {
-  const auto json_size =
-      JSON_OBJECT_SIZE(2 /* credentials, n_credentials */) +
-      wcs_calculate_json_array_size(true) + 64;
-  DynamicJsonDocument json(json_size);
+  JsonDocument json;
 
-  const auto credentials = json.createNestedArray("credentials");
+  JsonArray credentials = json["credentials"].to<JsonArray>();
 
   wcs_to_json_array(credentials);
 

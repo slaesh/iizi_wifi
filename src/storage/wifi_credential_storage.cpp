@@ -68,35 +68,14 @@ t_wifi_credentials wifi_credentials[MAX_WIFI_CREDENTIALS] = {
     },
 };
 
-uint32_t wcs_calculate_json_array_size(
-    // needed for deserialization and owned string copies
-    boolean including_memory_for_values) {
-  const auto n_wifi_creds = MAX_WIFI_CREDENTIALS;
-
-  const auto base_size =
-      // parent array
-      JSON_ARRAY_SIZE(n_wifi_creds) +
-      // nested arrays (ssid, pass)
-      JSON_ARRAY_SIZE(2) * n_wifi_creds;
-
-  if (!including_memory_for_values) {
-    return base_size;
-  }
-
-  const auto mem_for_key_and_values =
-      n_wifi_creds * (MAX_WIFI_SSID_LEN + 1 + MAX_WIFI_PASS_LEN + 1 + 16);
-
-  return base_size + mem_for_key_and_values;
-}
-
-boolean wcs_to_json_array(const JsonArray &json_array) {
+boolean wcs_to_json_array(JsonArray json_array) {
   WcsLock lock;
   for (uint8_t c = 0; c < MAX_WIFI_CREDENTIALS; ++c) {
     const auto creds = wifi_credentials[c];
 
     if (creds.ssid[0] == 0) continue;
 
-    const auto a = json_array.createNestedArray();
+    JsonArray a = json_array.add<JsonArray>();
 
     // order of entries needs to be [ssid, pass]
     // copy via String so the JsonDocument owns the strings after lock release
@@ -109,10 +88,8 @@ boolean wcs_to_json_array(const JsonArray &json_array) {
 
 boolean wcs_save() {
   WcsLock lock;
-  const auto json_size = wcs_calculate_json_array_size(true);
-
-  DynamicJsonDocument json(json_size);
-  const auto json_array = json.to<JsonArray>();
+  JsonDocument json;
+  JsonArray json_array = json.to<JsonArray>();
 
   wcs_to_json_array(json_array);
 
@@ -203,9 +180,7 @@ boolean wcs_read() {
     return false;
   }
 
-  const auto json_doc_size = wcs_calculate_json_array_size(true);
-
-  DynamicJsonDocument json(json_doc_size);
+  JsonDocument json;
 
   const auto deserialize_error = deserializeJson(json, f);
   f.close();
