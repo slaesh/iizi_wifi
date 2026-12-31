@@ -3,29 +3,23 @@
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
-#include <nvs.h>
+#include <stdio.h>
 #include <string.h>
 #include <string>
 
-static const char *TAG     = "iizi_cps";
-static const char *NVS_NS  = "iizi_cps";
-static const char *NVS_KEY = "params";
+static const char *TAG = "iizi_cps";
+
+#ifndef IIZI_LITTLEFS_BASE_PATH
+#define IIZI_LITTLEFS_BASE_PATH "/littlefs"
+#endif
+
+static const char *CPS_FILE = IIZI_LITTLEFS_BASE_PATH "/__iizi.cps";
 
 static SemaphoreHandle_t cps_mutex = nullptr;
-static portMUX_TYPE cps_init_mux   = portMUX_INITIALIZER_UNLOCKED;
 
 static void cps_ensure_mutex() {
   if (cps_mutex == nullptr) {
-    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
-    portENTER_CRITICAL(&cps_init_mux);
-    if (cps_mutex == nullptr) {
-      cps_mutex = m;
-      m         = nullptr;
-    }
-    portEXIT_CRITICAL(&cps_init_mux);
-    if (m != nullptr) {
-      vSemaphoreDelete(m);
-    }
+    cps_mutex = xSemaphoreCreateRecursiveMutex();
   }
 }
 
@@ -103,25 +97,25 @@ bool cps_save() {
   std::string payload;
   serializeJson(json, payload);
 
-  nvs_handle_t handle;
-  esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+  FILE *f = fopen(CPS_FILE, "w");
+  if (f == nullptr) {
+    ESP_LOGE(TAG, "fopen('%s', 'w') failed", CPS_FILE);
     return false;
   }
 
-  err = nvs_set_blob(handle, NVS_KEY, payload.data(), payload.size());
-  if (err == ESP_OK) {
-    err = nvs_commit(handle);
-  }
-  nvs_close(handle);
+  const size_t written = fwrite(payload.data(), 1, payload.size(), f);
+  fflush(f);
+  fclose(f);
 
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_set_blob/commit failed: %s", esp_err_to_name(err));
+  if (written != payload.size()) {
+    ESP_LOGE(TAG, "short write to %s (%u/%u bytes)", CPS_FILE,
+             static_cast<unsigned>(written),
+             static_cast<unsigned>(payload.size()));
     return false;
   }
 
-  ESP_LOGI(TAG, "saved %u bytes to NVS", static_cast<unsigned>(payload.size()));
+  ESP_LOGI(TAG, "saved %u bytes to %s", static_cast<unsigned>(written),
+           CPS_FILE);
   return true;
 }
 
@@ -156,34 +150,25 @@ bool cps_read() {
   CpsLock lock;
   if (user_parameters == nullptr || n_custom_params == 0) return false;
 
-  nvs_handle_t handle;
-  esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
-  if (err != ESP_OK) {
+  FILE *f = fopen(CPS_FILE, "r");
+  if (f == nullptr) {
     return false;
   }
 
-  size_t required = 0;
-  bool is_blob    = true;
-  err             = nvs_get_blob(handle, NVS_KEY, nullptr, &required);
-  if (err == ESP_ERR_NVS_TYPE_MISMATCH) {
-    is_blob = false;
-    err     = nvs_get_str(handle, NVS_KEY, nullptr, &required);
-  }
-  if (err != ESP_OK || required == 0) {
-    nvs_close(handle);
+  fseek(f, 0, SEEK_END);
+  const long file_size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (file_size <= 0 || file_size > 8192) {
+    fclose(f);
     return false;
   }
 
-  std::string payload(required, '\0');
-  err = is_blob ? nvs_get_blob(handle, NVS_KEY, &payload[0], &required)
-                : nvs_get_str(handle, NVS_KEY, &payload[0], &required);
-  nvs_close(handle);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs read failed: %s", esp_err_to_name(err));
+  std::string payload(static_cast<size_t>(file_size), '\0');
+  const size_t nread = fread(&payload[0], 1, payload.size(), f);
+  fclose(f);
+  if (nread != payload.size()) {
+    ESP_LOGE(TAG, "short read from %s", CPS_FILE);
     return false;
-  }
-  if (!is_blob && required > 0 && payload[required - 1] == '\0') {
-    payload.resize(required - 1);
   }
 
   JsonDocument json;

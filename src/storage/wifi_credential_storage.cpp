@@ -4,29 +4,23 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
-#include <nvs.h>
+#include <stdio.h>
 #include <string.h>
 #include <string>
 
-static const char *TAG     = "iizi_wcs";
-static const char *NVS_NS  = "iizi_wifi";
-static const char *NVS_KEY = "creds";
+static const char *TAG = "iizi_wcs";
+
+#ifndef IIZI_LITTLEFS_BASE_PATH
+#define IIZI_LITTLEFS_BASE_PATH "/littlefs"
+#endif
+
+static const char *WCS_FILE = IIZI_LITTLEFS_BASE_PATH "/__iizi.wifi";
 
 static SemaphoreHandle_t wcs_mutex = nullptr;
-static portMUX_TYPE wcs_init_mux   = portMUX_INITIALIZER_UNLOCKED;
 
 static void wcs_ensure_mutex() {
   if (wcs_mutex == nullptr) {
-    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
-    portENTER_CRITICAL(&wcs_init_mux);
-    if (wcs_mutex == nullptr) {
-      wcs_mutex = m;
-      m         = nullptr;
-    }
-    portEXIT_CRITICAL(&wcs_init_mux);
-    if (m != nullptr) {
-      vSemaphoreDelete(m);
-    }
+    wcs_mutex = xSemaphoreCreateRecursiveMutex();
   }
 }
 
@@ -92,25 +86,25 @@ bool wcs_save() {
   std::string payload;
   serializeJson(json, payload);
 
-  nvs_handle_t handle;
-  esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &handle);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
+  FILE *f = fopen(WCS_FILE, "w");
+  if (f == nullptr) {
+    ESP_LOGE(TAG, "fopen('%s', 'w') failed", WCS_FILE);
     return false;
   }
 
-  err = nvs_set_str(handle, NVS_KEY, payload.c_str());
-  if (err == ESP_OK) {
-    err = nvs_commit(handle);
-  }
-  nvs_close(handle);
+  const size_t written = fwrite(payload.data(), 1, payload.size(), f);
+  fflush(f);
+  fclose(f);
 
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_set_str/commit failed: %s", esp_err_to_name(err));
+  if (written != payload.size()) {
+    ESP_LOGE(TAG, "short write to %s (%u/%u bytes)", WCS_FILE,
+             static_cast<unsigned>(written),
+             static_cast<unsigned>(payload.size()));
     return false;
   }
 
-  ESP_LOGI(TAG, "saved %u bytes to NVS", static_cast<unsigned>(payload.size()));
+  ESP_LOGI(TAG, "saved %u bytes to %s", static_cast<unsigned>(written),
+           WCS_FILE);
   return true;
 }
 
@@ -150,29 +144,26 @@ bool wcs_read_from_array(const JsonArray &wifi_creds) {
 bool wcs_read() {
   WcsLock lock;
 
-  nvs_handle_t handle;
-  esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &handle);
-  if (err != ESP_OK) {
-    ESP_LOGI(TAG, "no NVS namespace yet (%s)", esp_err_to_name(err));
+  FILE *f = fopen(WCS_FILE, "r");
+  if (f == nullptr) {
+    ESP_LOGI(TAG, "no credentials file yet (%s)", WCS_FILE);
     return false;
   }
 
-  size_t required = 0;
-  err = nvs_get_str(handle, NVS_KEY, nullptr, &required);
-  if (err != ESP_OK || required == 0) {
-    nvs_close(handle);
+  fseek(f, 0, SEEK_END);
+  const long file_size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (file_size <= 0 || file_size > 2048) {
+    fclose(f);
     return false;
   }
 
-  std::string payload(required, '\0');
-  err = nvs_get_str(handle, NVS_KEY, &payload[0], &required);
-  nvs_close(handle);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "nvs_get_str failed: %s", esp_err_to_name(err));
+  std::string payload(static_cast<size_t>(file_size), '\0');
+  const size_t nread = fread(&payload[0], 1, payload.size(), f);
+  fclose(f);
+  if (nread != payload.size()) {
+    ESP_LOGE(TAG, "short read from %s", WCS_FILE);
     return false;
-  }
-  if (required > 0 && payload[required - 1] == '\0') {
-    payload.resize(required - 1);
   }
 
   JsonDocument json;
@@ -209,29 +200,26 @@ static void wcs_add_credentials(const char *ssid, const char *pass) {
 
 void wcs_init() {
   wcs_ensure_mutex();
-  const bool has_nvs_creds = wcs_read();
+  wcs_read();
 
-  // Only import legacy ESP-IDF NVS STA config when our own NVS key does not
-  // exist yet, so user-deleted credentials are not resurrected on reboot.
-  if (!has_nvs_creds) {
-    wifi_config_t conf = {};
-    if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
-      char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
-      char pass_buf[MAX_WIFI_PASS_LEN + 1] = {};
-      memcpy(ssid_buf, conf.sta.ssid,
-             strnlen(reinterpret_cast<const char *>(conf.sta.ssid),
-                     sizeof(conf.sta.ssid)));
-      memcpy(pass_buf, conf.sta.password,
-             strnlen(reinterpret_cast<const char *>(conf.sta.password),
-                     sizeof(conf.sta.password)));
+  // Import existing ESP-IDF NVS STA config if present and not yet stored
+  wifi_config_t conf = {};
+  if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) {
+    char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
+    char pass_buf[MAX_WIFI_PASS_LEN + 1] = {};
+    memcpy(ssid_buf, conf.sta.ssid,
+           strnlen(reinterpret_cast<const char *>(conf.sta.ssid),
+                   sizeof(conf.sta.ssid)));
+    memcpy(pass_buf, conf.sta.password,
+           strnlen(reinterpret_cast<const char *>(conf.sta.password),
+                   sizeof(conf.sta.password)));
 
-      if (ssid_buf[0] != '\0' &&
-          wcs_stored_credentials_count() < MAX_WIFI_CREDENTIALS &&
-          !wcs_creds_already_stored(ssid_buf, pass_buf)) {
-        ESP_LOGI(TAG, "importing existing STA credential '%s'", ssid_buf);
-        wcs_add_credentials(ssid_buf, pass_buf);
-        wcs_save();
-      }
+    if (ssid_buf[0] != '\0' &&
+        wcs_stored_credentials_count() < MAX_WIFI_CREDENTIALS &&
+        !wcs_creds_already_stored(ssid_buf, pass_buf)) {
+      ESP_LOGI(TAG, "importing existing STA credential '%s'", ssid_buf);
+      wcs_add_credentials(ssid_buf, pass_buf);
+      wcs_save();
     }
   }
 
