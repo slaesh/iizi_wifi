@@ -1,6 +1,9 @@
 #ifndef __IIZI_WEBSERVER_H__
 #define __IIZI_WEBSERVER_H__
 
+#ifdef ARDUINO
+#include <Arduino.h>
+#endif
 #include <esp_http_server.h>
 #include <stddef.h>
 #include <string>

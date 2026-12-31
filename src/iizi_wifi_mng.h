@@ -1,6 +1,9 @@
 #ifndef __IIZI_WIFI_MNG_H__
 #define __IIZI_WIFI_MNG_H__
 
+#ifdef ARDUINO
+#include <Arduino.h>
+#endif
 #include <esp_http_server.h>
 #include <stdbool.h>
 #include <stdint.h>

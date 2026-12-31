@@ -1,6 +1,9 @@
 #ifndef __INFO_ROUTES_H__
 #define __INFO_ROUTES_H__
 
+#ifdef ARDUINO
+#include <Arduino.h>
+#endif
 #include <esp_http_server.h>
 #include <string>
 
