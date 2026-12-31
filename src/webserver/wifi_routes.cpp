@@ -5,8 +5,11 @@
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <vector>
 
 #include "../storage/wifi_credential_storage.h"
+#include "../task/iizi_task.h"
+#include "../wifi/iizi_wifi.h"
 #include "AsyncJson.h"
 #include "html/html.h"
 #include "webserver_config.h"
@@ -19,51 +22,59 @@ void GET_wifi_page(AsyncWebServerRequest *request) {
 }
 
 void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
-  // TODO: include
-  extern uint32_t iizi_wifi_scan_started;
-  const auto is_scanning = iizi_wifi_scan_started ? true : false;
-  auto n_networks        = WiFi.scanComplete();
-  if (n_networks < 0 || is_scanning) {
-    n_networks = 0;
+  const bool is_scanning = iizi_wifi_is_scanning();
+  int16_t raw_networks   = WiFi.scanComplete();
+  if (raw_networks < 0 || is_scanning) {
+    raw_networks = 0;
   }
 
-  const auto json_size =
-      // root object
-      JSON_OBJECT_SIZE(2 /* networks, n_networks */) +
-      // the networks array
-      JSON_ARRAY_SIZE(n_networks) +
-      // the nested arrays..
-      n_networks * JSON_ARRAY_SIZE(2 /* ssid, rssi */) +
-      // some space for the ssid names?
-      n_networks * 20;
+  struct ScannedNet {
+    String ssid;
+    int32_t rssi;
+  };
+  std::vector<ScannedNet> unique_nets;
+  unique_nets.reserve(raw_networks);
 
-  Serial.printf("json_size: %d\n", json_size);
-
-  DynamicJsonDocument json(json_size);
-  json["n_networks"] = n_networks;
-
-  const auto networks = json.createNestedArray("networks");
-  for (uint8_t i = 0; i < n_networks; ++i) {
+  for (int16_t i = 0; i < raw_networks; ++i) {
     String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;
+    const int32_t rssi = WiFi.RSSI(i);
 
-#if WIFI_SCAN_REMOVE_DUPLICATES
-    boolean duplicated = false;
-    for (auto v : networks) {
-      if (v.getElement(0).as<String>() == ssid) {
-        duplicated = true;
+    bool merged = false;
+    for (auto &existing : unique_nets) {
+      if (existing.ssid == ssid) {
+        if (rssi > existing.rssi) {
+          existing.rssi = rssi;
+        }
+        merged = true;
         break;
       }
     }
-
-    if (duplicated) {
-      // Serial.printf("ignore %s ..\n", ssid.c_str());
-      continue;
+    if (!merged) {
+      unique_nets.push_back({ssid, rssi});
     }
-#endif
+  }
 
+  size_t ssid_bytes = 0;
+  for (const auto &net : unique_nets) {
+    ssid_bytes += net.ssid.length() + 1;
+  }
+
+  const size_t n_unique = unique_nets.size();
+  const size_t json_size =
+      JSON_OBJECT_SIZE(3 /* is_scanning, n_networks, networks */) +
+      JSON_ARRAY_SIZE(n_unique) + n_unique * JSON_ARRAY_SIZE(2 /* ssid, rssi */) +
+      ssid_bytes + 64;
+
+  DynamicJsonDocument json(json_size);
+  json["is_scanning"] = is_scanning;
+  json["n_networks"]  = n_unique;
+
+  const auto networks = json.createNestedArray("networks");
+  for (const auto &net : unique_nets) {
     const auto tmp_arr = networks.createNestedArray();
-    tmp_arr.add(ssid);
-    tmp_arr.add(WiFi.RSSI(i));
+    tmp_arr.add(net.ssid);
+    tmp_arr.add(net.rssi);
   }
 
   const auto response = request->beginResponseStream(HTTP_CONTENT_TYPE_JSON);
@@ -72,11 +83,9 @@ void GET_wifi_scan_results_handler(AsyncWebServerRequest *request) {
 }
 
 void GET_wifi_query_handler(AsyncWebServerRequest *request) {
-  // const auto json_size = wcs_calculate_json_array_size(false);
-  // somehow with "false" its size is too small and we loose infos
-  // TODO: check why the info is getting copied instead of being used "in
-  // place"??
-  const auto json_size = wcs_calculate_json_array_size(true);
+  const auto json_size =
+      JSON_OBJECT_SIZE(2 /* credentials, n_credentials */) +
+      wcs_calculate_json_array_size(true) + 64;
   DynamicJsonDocument json(json_size);
 
   const auto credentials = json.createNestedArray("credentials");
@@ -90,22 +99,6 @@ void GET_wifi_query_handler(AsyncWebServerRequest *request) {
   request->send(response);
 }
 
-static auto *POST_wifi_save_handler = new AsyncCallbackJsonWebHandler(
-    EAF_WM_WEBSERVER_PREFIX "/wifi-save",
-    [](AsyncWebServerRequest *request, JsonVariant &json) {
-      auto creds = json["creds"].as<JsonArray>();
-      if (creds.isNull()) {
-        return request->send(200);
-      }
-
-      Serial.printf("/wifi-save: creds size: %d\n", creds.size());
-
-      wcs_read_from_array(creds);
-      wcs_save();
-
-      request->send(200);
-    });
-
 void wifi_routes_add(AsyncWebServer &webserver) {
   webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi", HTTP_GET, GET_wifi_page);
 
@@ -114,15 +107,34 @@ void wifi_routes_add(AsyncWebServer &webserver) {
 
   webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi-start-scan", HTTP_POST,
                [](AsyncWebServerRequest *request) {
-                 // TODO: include..
-                 extern bool iizi_wifi_should_start_scan;
-                 iizi_wifi_should_start_scan = true;
-                 request->send(200);
+                 iizi_task_request_wifi_scan();
+                 request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
                });
 
   webserver.on(EAF_WM_WEBSERVER_PREFIX "/wifi-query", HTTP_GET,
                GET_wifi_query_handler);
 
-  POST_wifi_save_handler->setMethod(HTTP_POST);
-  webserver.addHandler(POST_wifi_save_handler);
+  auto *save_handler = new AsyncCallbackJsonWebHandler(
+      EAF_WM_WEBSERVER_PREFIX "/wifi-save",
+      [](AsyncWebServerRequest *request, JsonVariant &json) {
+        auto creds = json["creds"].as<JsonArray>();
+        if (creds.isNull()) {
+          return request->send(400, HTTP_CONTENT_TYPE_TEXT,
+                               "missing creds array");
+        }
+
+        Serial.printf("/wifi-save: creds size: %u\n",
+                      static_cast<unsigned>(creds.size()));
+
+        wcs_read_from_array(creds);
+        if (!wcs_save()) {
+          return request->send(500, HTTP_CONTENT_TYPE_TEXT,
+                               "failed to save wifi credentials");
+        }
+
+        iizi_task_request_wifi_reconnect();
+        request->send(200, HTTP_CONTENT_TYPE_TEXT, "ok");
+      });
+  save_handler->setMethod(HTTP_POST);
+  webserver.addHandler(save_handler);
 }

@@ -39,9 +39,7 @@ void iizi_app_parameters(t_iizi_app_parameter *params, const uint16_t n_params,
 }
 
 void iizi_wifi_mng_open_portal(uint32_t timeout) {
-  // TODO: make use of the timeout .. !!
-  extern bool iizi_portal_should_open;
-  iizi_portal_should_open = true;
+  iizi_task_request_portal_open(timeout);
 }
 
 AsyncWebServer *iizi_wifi_mng_webserver_instance() {

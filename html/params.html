@@ -81,11 +81,13 @@
           .join("");
       };
 
-      paramsDiv.addEventListener("change", (e) => {
+      const onParamUpdate = (e) => {
         const idx = e.target?.dataset?.idx;
         if (idx === undefined || !configuredParams[idx]) return;
         configuredParams[idx][1] = e.target.value;
-      });
+      };
+      paramsDiv.addEventListener("input", onParamUpdate);
+      paramsDiv.addEventListener("change", onParamUpdate);
 
       saveBtn.addEventListener("click", () => {
         if (fetching) return;

@@ -2,6 +2,8 @@
 
 #include "iizi_wifi.h"
 
+#include <atomic>
+
 #include "Arduino.h"
 #include "WiFi.h"
 #include "freertos/FreeRTOS.h"
@@ -9,12 +11,22 @@
 #include "is_timer_expired.h"
 #include "stdint.h"
 #include "storage/wifi_credential_storage.h"
+#include "task/iizi_task.h"
 
-uint32_t iizi_wifi_scan_started = 0;
+static std::atomic<uint32_t> s_wifi_scan_started{0};
+static bool s_force_reconnect_now = false;
+
+bool iizi_wifi_is_scanning() {
+  return s_wifi_scan_started.load(std::memory_order_acquire) != 0 ||
+         iizi_task_is_wifi_scan_requested();
+}
+
+void iizi_wifi_trigger_reconnect() { s_force_reconnect_now = true; }
 
 void iizi_wifi_start_a_scan() {
-  iizi_wifi_scan_started = millis();
-  if (iizi_wifi_scan_started == 0) ++iizi_wifi_scan_started;
+  uint32_t started = millis();
+  if (started == 0) ++started;
+  s_wifi_scan_started.store(started, std::memory_order_release);
 
   Serial.println("scan start");
 
@@ -25,28 +37,30 @@ void iizi_wifi_start_a_scan() {
       true,
       // passive=false
       false,
-      // timeout per channel
-      1000);
+      // timeout per channel (300ms -> ~3-4s total scan)
+      300);
 
   Serial.println(".. should run in the background");
 }
 
 void iizi_wifi_check_scan_results() {
+  const uint32_t scan_started =
+      s_wifi_scan_started.load(std::memory_order_acquire);
   // not started?
-  if (iizi_wifi_scan_started == 0) return;
+  if (scan_started == 0) return;
 
-  delay(10);  // we need a small delay to get the scan kick in.. otherwise the
-              // status will be "failed"..
+  // small non-blocking grace period for the scan to kick in
+  if ((millis() - scan_started) < 50) return;
 
   const auto scan_status = WiFi.scanComplete();
   // still running?
   if (scan_status == WIFI_SCAN_RUNNING) return;
 
   const auto scan_done = millis();
-  Serial.printf("scan %s.. took %d ms\n",
+  Serial.printf("scan %s.. took %lu ms\n",
                 scan_status == WIFI_SCAN_FAILED ? "FAILED" : "DONE",
-                scan_done - iizi_wifi_scan_started);
-  iizi_wifi_scan_started = 0;
+                static_cast<unsigned long>(scan_done - scan_started));
+  s_wifi_scan_started.store(0, std::memory_order_release);
 
   // failed?
   if (scan_status == WIFI_SCAN_FAILED) return;
@@ -56,16 +70,11 @@ void iizi_wifi_check_scan_results() {
   Serial.printf("networks found %d\n", n_networks);
   if (n_networks <= 0) return;
 
-  for (uint16_t i = 0; i < n_networks; ++i) {
+  for (int16_t i = 0; i < n_networks; ++i) {
     // Print SSID and RSSI for each network found
-    Serial.printf("%02d", i + 1);
-    Serial.print(": ");
-    Serial.print(WiFi.SSID(i));
-    Serial.print(" (");
-    Serial.print(WiFi.RSSI(i));
-    Serial.print(")");
-    Serial.println((WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? " " : "*");
-    delay(2);
+    Serial.printf("%02d: %s (%d)%s\n", i + 1, WiFi.SSID(i).c_str(),
+                  WiFi.RSSI(i),
+                  (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? " " : "*");
   }
 
   Serial.println("");
@@ -79,9 +88,25 @@ void iizi_wifi_check_status() {
 
   static uint32_t reconnect_count  = 0;
   static uint32_t disconnect_count = 0;
+  static uint8_t wifi_cred_idx     = 0;
   static TickTimer timer(CHECK_WIFI_INTERVAL);
+  static TickTimer reconnectingTimer(
+      WIFI_RECONNECT_WAITING_TIMEOUT,
+      millis() - WIFI_RECONNECT_WAITING_TIMEOUT - 1);
 
   const auto now = millis();
+
+  if (s_force_reconnect_now) {
+    s_force_reconnect_now = false;
+    wifi_cred_idx         = 0;
+    reconnect_count       = 0;
+    disconnect_count      = WIFI_RECONNECT_THRESHOLD / CHECK_WIFI_INTERVAL;
+    timer.reset(now - CHECK_WIFI_INTERVAL - 1);
+    reconnectingTimer.reset(now - WIFI_RECONNECT_WAITING_TIMEOUT - 1);
+    // Disconnect current STA so we immediately try the updated credentials
+    WiFi.disconnect(false);
+  }
+
   if (timer.isTicking(now)) {
     return;
   }
@@ -107,16 +132,18 @@ void iizi_wifi_check_status() {
   // wait some time.. maybe the auto-reconnect will get us back on!
   if (disconnect_count < WIFI_RECONNECT_THRESHOLD / CHECK_WIFI_INTERVAL) {
     ++disconnect_count;
-    Serial.printf("tick.. tack.. %d\n", disconnect_count);
+    Serial.printf("tick.. tack.. %lu\n",
+                  static_cast<unsigned long>(disconnect_count));
 
     return;
   }
 
   const auto n_wifi_creds = wcs_stored_credentials_count();
-  // no creds stored? we cant do anything :(
+  // no creds stored? open portal if not already open
   if (n_wifi_creds == 0) {
-    Serial.printf("we have no creds anyway..\n");
-
+    if (!(WiFi.getMode() & WIFI_MODE_AP)) {
+      iizi_task_request_portal_open();
+    }
     return;
   }
 
@@ -128,34 +155,37 @@ void iizi_wifi_check_status() {
   Serial.printf("WiFi disconnected.. mode %d\n", WiFi.getMode());
 
   // currently scanning? do not interrupt that! :)
-  extern bool iizi_wifi_should_start_scan;
-  if (iizi_wifi_should_start_scan || iizi_wifi_scan_started) {
+  if (iizi_wifi_is_scanning()) {
     Serial.printf(".. about to SCAN, leave for now..\n");
 
     return;
   }
 
-  static uint8_t wifi_cred_idx = 0;
-  static TickTimer reconnectingTimer(WIFI_RECONNECT_WAITING_TIMEOUT,
-                                     now - WIFI_RECONNECT_WAITING_TIMEOUT - 1);
-
   // we will iterate over all stored creds.. giving each time to connect though!
   if (reconnectingTimer.isTicking(now)) {
-    // Serial.printf("\tstill connecting..\n");
-
     return;
   }
 
-  const auto c = wifi_credentials + wifi_cred_idx;
+  // Clamp index in case credentials were removed
+  wifi_cred_idx %= n_wifi_creds;
 
-  Serial.printf("\tconnecting to(%d) '%s'\n", wifi_cred_idx, c->ssid);
+  char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
+  char pass_buf[MAX_WIFI_PASS_LEN + 1] = {};
+  if (!wcs_get_credential(wifi_cred_idx, ssid_buf, sizeof(ssid_buf), pass_buf,
+                          sizeof(pass_buf)) ||
+      ssid_buf[0] == '\0') {
+    wifi_cred_idx = 0;
+    return;
+  }
+
+  Serial.printf("\tconnecting to(%d) '%s'\n", wifi_cred_idx, ssid_buf);
 
   // Reset STA state cleanly before re-attempting connect (required on
   // Arduino-ESP32 3.x/4.x / ESP-IDF 5+ so repeated WiFi.begin() in STA/APSTA
   // mode does not wedge).
   WiFi.disconnect(false);
   vTaskDelay(100 / portTICK_PERIOD_MS);
-  WiFi.begin(c->ssid, c->pass);
+  WiFi.begin(ssid_buf, pass_buf);
 
   // reset timer
   reconnectingTimer.reset(now);
@@ -168,9 +198,7 @@ void iizi_wifi_check_status() {
       !(WiFi.getMode() & WIFI_MODE_AP) &&
       reconnect_count >= WIFI_PORTAL_OPEN_AFTER_RETRIES) {
     Serial.println("open AP!!");
-
-    extern bool iizi_portal_should_open;
-    iizi_portal_should_open = true;
+    iizi_task_request_portal_open();
   }
 
   ++reconnect_count;
