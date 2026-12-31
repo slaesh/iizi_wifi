@@ -1,172 +1,331 @@
-#define __IIZI_WIFI_C__
-
 #include "iizi_wifi.h"
 
 #include <atomic>
+#include <esp_event.h>
+#include <esp_log.h>
+#include <esp_netif.h>
+#include <esp_timer.h>
+#include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#include <stdio.h>
+#include <string.h>
 
-#include "Arduino.h"
-#include "WiFi.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "is_timer_expired.h"
-#include "stdint.h"
-#include "storage/wifi_credential_storage.h"
-#include "task/iizi_task.h"
+#include "../storage/wifi_credential_storage.h"
+#include "../task/iizi_task.h"
 
-static std::atomic<uint32_t> s_wifi_scan_started{0};
-static bool s_force_reconnect_now = false;
+static const char *TAG = "iizi_wifi";
+
+static std::atomic<bool> s_wifi_connected{false};
+static std::atomic<bool> s_wifi_scanning{false};
+static std::atomic<bool> s_wifi_initialized{false};
+static std::atomic<bool> s_force_reconnect_now{false};
+static std::atomic<uint32_t> s_ip_addr{0};
+
+static SemaphoreHandle_t s_scan_mutex = nullptr;
+static portMUX_TYPE s_scan_init_mux   = portMUX_INITIALIZER_UNLOCKED;
+static std::vector<t_iizi_scanned_net> s_scan_cache;
+
+static void ensure_scan_mutex() {
+  if (s_scan_mutex == nullptr) {
+    SemaphoreHandle_t m = xSemaphoreCreateMutex();
+    portENTER_CRITICAL(&s_scan_init_mux);
+    if (s_scan_mutex == nullptr) {
+      s_scan_mutex = m;
+      m            = nullptr;
+    }
+    portEXIT_CRITICAL(&s_scan_init_mux);
+    if (m != nullptr) {
+      vSemaphoreDelete(m);
+    }
+  }
+}
+
+static void cache_scan_results() {
+  ensure_scan_mutex();
+  uint16_t ap_count = 0;
+  if (esp_wifi_scan_get_ap_num(&ap_count) != ESP_OK) {
+    return;
+  }
+
+  std::vector<t_iizi_scanned_net> unique_nets;
+  if (ap_count > 0) {
+    std::vector<wifi_ap_record_t> records(ap_count);
+    if (esp_wifi_scan_get_ap_records(&ap_count, records.data()) == ESP_OK) {
+      unique_nets.reserve(ap_count);
+      for (uint16_t i = 0; i < ap_count; ++i) {
+        const char *raw_ssid = reinterpret_cast<const char *>(records[i].ssid);
+        const size_t slen    = strnlen(raw_ssid, sizeof(records[i].ssid));
+        if (slen == 0) continue;
+        std::string ssid(raw_ssid, slen);
+        const int8_t rssi = records[i].rssi;
+
+        bool merged = false;
+        for (auto &existing : unique_nets) {
+          if (existing.ssid == ssid) {
+            if (rssi > existing.rssi) existing.rssi = rssi;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) {
+          unique_nets.push_back({std::move(ssid), rssi});
+        }
+      }
+    }
+  }
+
+  if (s_scan_mutex != nullptr) {
+    xSemaphoreTake(s_scan_mutex, portMAX_DELAY);
+    s_scan_cache = std::move(unique_nets);
+    xSemaphoreGive(s_scan_mutex);
+  }
+}
+
+static uint32_t now_ms() {
+  return static_cast<uint32_t>(esp_timer_get_time() / 1000ULL);
+}
+
+static void wifi_event_handler(void * /*arg*/, esp_event_base_t event_base,
+                               int32_t event_id, void *event_data) {
+  if (event_base == WIFI_EVENT) {
+    switch (event_id) {
+      case WIFI_EVENT_STA_START:
+        ESP_LOGI(TAG, "STA started");
+        if (wcs_stored_credentials_count() > 0) {
+          esp_wifi_connect();
+        }
+        break;
+      case WIFI_EVENT_STA_DISCONNECTED: {
+        s_wifi_connected.store(false, std::memory_order_release);
+        s_ip_addr.store(0, std::memory_order_release);
+        const auto *disc =
+            static_cast<const wifi_event_sta_disconnected_t *>(event_data);
+        ESP_LOGW(TAG, "STA disconnected (reason=%d)", disc ? disc->reason : -1);
+        break;
+      }
+      case WIFI_EVENT_SCAN_DONE:
+        cache_scan_results();
+        s_wifi_scanning.store(false, std::memory_order_release);
+        ESP_LOGI(TAG, "WiFi scan done");
+        break;
+      default:
+        break;
+    }
+  } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+    const auto *event = static_cast<const ip_event_got_ip_t *>(event_data);
+    s_ip_addr.store(event ? event->ip_info.ip.addr : 0,
+                    std::memory_order_release);
+    s_wifi_connected.store(true, std::memory_order_release);
+    ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+  } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_LOST_IP) {
+    s_ip_addr.store(0, std::memory_order_release);
+    s_wifi_connected.store(false, std::memory_order_release);
+    ESP_LOGW(TAG, "STA lost IP");
+  }
+}
+
+void iizi_wifi_init() {
+  if (s_wifi_initialized.exchange(true, std::memory_order_acq_rel)) return;
+
+  esp_err_t err = esp_netif_init();
+  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    ESP_LOGE(TAG, "esp_netif_init failed: %s", esp_err_to_name(err));
+  }
+
+  err = esp_event_loop_create_default();
+  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+    ESP_LOGE(TAG, "esp_event_loop_create_default failed: %s",
+             esp_err_to_name(err));
+  }
+
+  esp_netif_create_default_wifi_sta();
+  esp_netif_create_default_wifi_ap();
+
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+
+  ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
+                                             &wifi_event_handler, nullptr));
+  ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                             &wifi_event_handler, nullptr));
+  ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP,
+                                             &wifi_event_handler, nullptr));
+
+  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+}
+
+void iizi_wifi_disable_driver_nvs() {
+  // Keep WiFi driver config in RAM so periodic credential rotation does not
+  // wear out NVS flash; iizi_wifi manages persistence in its own NVS key.
+  esp_err_t err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "esp_wifi_set_storage(RAM) failed: %s", esp_err_to_name(err));
+  }
+}
+
+void iizi_wifi_start_sta() { ESP_ERROR_CHECK(esp_wifi_start()); }
+
+bool iizi_wifi_is_connected() {
+  return s_wifi_connected.load(std::memory_order_acquire);
+}
+
+bool iizi_wifi_get_ip_str(char *out, size_t len) {
+  if (out == nullptr || len == 0) return false;
+  esp_ip4_addr_t ip = {.addr = s_ip_addr.load(std::memory_order_acquire)};
+  snprintf(out, len, IPSTR, IP2STR(&ip));
+  return s_wifi_connected.load(std::memory_order_acquire);
+}
+
+bool iizi_wifi_get_ssid(char *out, size_t len) {
+  if (out == nullptr || len == 0) return false;
+  out[0] = '\0';
+  if (!iizi_wifi_is_connected()) return false;
+
+  wifi_ap_record_t info = {};
+  if (esp_wifi_sta_get_ap_info(&info) != ESP_OK) return false;
+
+  const size_t n =
+      strnlen(reinterpret_cast<const char *>(info.ssid), sizeof(info.ssid));
+  const size_t copy_len = n < (len - 1) ? n : (len - 1);
+  memcpy(out, info.ssid, copy_len);
+  out[copy_len] = '\0';
+  return true;
+}
+
+int8_t iizi_wifi_get_rssi() {
+  wifi_ap_record_t info = {};
+  if (esp_wifi_sta_get_ap_info(&info) != ESP_OK) return 0;
+  return info.rssi;
+}
 
 bool iizi_wifi_is_scanning() {
-  return s_wifi_scan_started.load(std::memory_order_acquire) != 0 ||
+  return s_wifi_scanning.load(std::memory_order_acquire) ||
          iizi_task_is_wifi_scan_requested();
 }
 
-void iizi_wifi_trigger_reconnect() { s_force_reconnect_now = true; }
+void iizi_wifi_get_scan_results(std::vector<t_iizi_scanned_net> &out) {
+  ensure_scan_mutex();
+  out.clear();
+  if (s_scan_mutex != nullptr) {
+    xSemaphoreTake(s_scan_mutex, portMAX_DELAY);
+    out = s_scan_cache;
+    xSemaphoreGive(s_scan_mutex);
+  }
+}
+
+void iizi_wifi_trigger_reconnect() {
+  s_force_reconnect_now.store(true, std::memory_order_release);
+}
 
 void iizi_wifi_start_a_scan() {
-  uint32_t started = millis();
-  if (started == 0) ++started;
-  s_wifi_scan_started.store(started, std::memory_order_release);
+  if (s_wifi_scanning.load(std::memory_order_acquire)) return;
 
-  Serial.println("scan start");
-
-  WiFi.scanNetworks(
-      // async
-      true,
-      // show hidden
-      true,
-      // passive=false
-      false,
-      // timeout per channel (300ms -> ~3-4s total scan)
-      300);
-
-  Serial.println(".. should run in the background");
-}
-
-void iizi_wifi_check_scan_results() {
-  const uint32_t scan_started =
-      s_wifi_scan_started.load(std::memory_order_acquire);
-  // not started?
-  if (scan_started == 0) return;
-
-  // small non-blocking grace period for the scan to kick in
-  if ((millis() - scan_started) < 50) return;
-
-  const auto scan_status = WiFi.scanComplete();
-  // still running?
-  if (scan_status == WIFI_SCAN_RUNNING) return;
-
-  const auto scan_done = millis();
-  Serial.printf("scan %s.. took %lu ms\n",
-                scan_status == WIFI_SCAN_FAILED ? "FAILED" : "DONE",
-                static_cast<unsigned long>(scan_done - scan_started));
-  s_wifi_scan_started.store(0, std::memory_order_release);
-
-  // failed?
-  if (scan_status == WIFI_SCAN_FAILED) return;
-
-  // not running, nor failed.. we did it! :)
-  int16_t n_networks = scan_status;
-  Serial.printf("networks found %d\n", n_networks);
-  if (n_networks <= 0) return;
-
-  for (int16_t i = 0; i < n_networks; ++i) {
-    // Print SSID and RSSI for each network found
-    Serial.printf("%02d: %s (%d)%s\n", i + 1, WiFi.SSID(i).c_str(),
-                  WiFi.RSSI(i),
-                  (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? " " : "*");
+  // Avoid ESP_ERR_WIFI_STATE when STA is stuck mid-connect
+  if (!iizi_wifi_is_connected()) {
+    esp_wifi_disconnect();
   }
 
-  Serial.println("");
+  wifi_scan_config_t scan_cfg   = {};
+  scan_cfg.show_hidden          = true;
+  scan_cfg.scan_type            = WIFI_SCAN_TYPE_ACTIVE;
+  scan_cfg.scan_time.active.min = 100;
+  scan_cfg.scan_time.active.max = 300;
+
+  s_wifi_scanning.store(true, std::memory_order_release);
+  const esp_err_t err = esp_wifi_scan_start(&scan_cfg, false);
+  if (err != ESP_OK) {
+    s_wifi_scanning.store(false, std::memory_order_release);
+    ESP_LOGE(TAG, "esp_wifi_scan_start failed: %s", esp_err_to_name(err));
+    return;
+  }
+  ESP_LOGI(TAG, "WiFi scan started");
 }
 
-void iizi_wifi_check_status() {
-#define CHECK_WIFI_INTERVAL            (2000)
-#define WIFI_RECONNECT_THRESHOLD       (20000)
-#define WIFI_RECONNECT_WAITING_TIMEOUT (15000)
-#define WIFI_PORTAL_OPEN_AFTER_RETRIES (4)
+static void connect_to_credential(const char *ssid, const char *pass) {
+  wifi_config_t sta_cfg = {};
+  const size_t ssid_len = strnlen(ssid, sizeof(sta_cfg.sta.ssid));
+  const size_t pass_len = strnlen(pass, sizeof(sta_cfg.sta.password));
+  // ESP-IDF ssid (32B) and password (64B) are NOT required to be NUL-terminated
+  // when at maximum length.
+  memcpy(sta_cfg.sta.ssid, ssid, ssid_len);
+  memcpy(sta_cfg.sta.password, pass, pass_len);
+
+  esp_wifi_disconnect();
+  vTaskDelay(pdMS_TO_TICKS(100));
+  esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_wifi_set_config(STA) failed: %s", esp_err_to_name(err));
+  }
+  err = esp_wifi_connect();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_wifi_connect failed: %s", esp_err_to_name(err));
+  }
+}
+
+void iizi_wifi_loop() {
+  constexpr uint32_t CHECK_WIFI_INTERVAL            = 2000;
+  constexpr uint32_t WIFI_RECONNECT_THRESHOLD       = 20000;
+  constexpr uint32_t WIFI_RECONNECT_WAITING_TIMEOUT = 15000;
+  constexpr uint32_t WIFI_PORTAL_OPEN_AFTER_RETRIES = 4;
 
   static uint32_t reconnect_count  = 0;
   static uint32_t disconnect_count = 0;
   static uint8_t wifi_cred_idx     = 0;
-  static TickTimer timer(CHECK_WIFI_INTERVAL);
-  static TickTimer reconnectingTimer(
-      WIFI_RECONNECT_WAITING_TIMEOUT,
-      millis() - WIFI_RECONNECT_WAITING_TIMEOUT - 1);
+  static uint32_t last_check_ms    = 0;
+  static uint32_t last_attempt_ms  = 0;
+  static bool attempted_once       = false;
 
-  const auto now = millis();
+  const uint32_t now = now_ms();
 
-  if (s_force_reconnect_now) {
-    s_force_reconnect_now = false;
-    wifi_cred_idx         = 0;
-    reconnect_count       = 0;
-    disconnect_count      = WIFI_RECONNECT_THRESHOLD / CHECK_WIFI_INTERVAL;
-    timer.reset(now - CHECK_WIFI_INTERVAL - 1);
-    reconnectingTimer.reset(now - WIFI_RECONNECT_WAITING_TIMEOUT - 1);
-    // Disconnect current STA so we immediately try the updated credentials
-    WiFi.disconnect(false);
+  bool force_now = s_force_reconnect_now.exchange(false, std::memory_order_acq_rel);
+  if (force_now) {
+    wifi_cred_idx    = 0;
+    reconnect_count  = 0;
+    disconnect_count = WIFI_RECONNECT_THRESHOLD / CHECK_WIFI_INTERVAL;
+    last_check_ms    = 0;
+    attempted_once   = false;
+    s_wifi_connected.store(false, std::memory_order_release);
+    s_ip_addr.store(0, std::memory_order_release);
+    esp_wifi_disconnect();
   }
 
-  if (timer.isTicking(now)) {
+  if (last_check_ms != 0 && (now - last_check_ms) < CHECK_WIFI_INTERVAL) {
     return;
   }
-  timer.reset(now);
+  last_check_ms = now;
 
-  // everything is fine?
-  if (WiFi.status() == WL_CONNECTED) {
+  if (!force_now && iizi_wifi_is_connected()) {
     disconnect_count = 0;
     reconnect_count  = 0;
-
-    // auto reconnect off? but we are connected..
-    if (!WiFi.getAutoReconnect()) {
-      // .. enable it!
-      // so if we loose the connection, WiFi will try to reconnect itself
-      // .. if we are longer disconnected, our re-connect mechanism will kick in
-      WiFi.setAutoReconnect(true);
-    }
-
     return;
   }
 
-  // .. seems like we are disconnected.. =/
-  // wait some time.. maybe the auto-reconnect will get us back on!
   if (disconnect_count < WIFI_RECONNECT_THRESHOLD / CHECK_WIFI_INTERVAL) {
     ++disconnect_count;
-    Serial.printf("tick.. tack.. %lu\n",
-                  static_cast<unsigned long>(disconnect_count));
-
     return;
   }
 
-  const auto n_wifi_creds = wcs_stored_credentials_count();
-  // no creds stored? open portal if not already open
+  const uint8_t n_wifi_creds = wcs_stored_credentials_count();
   if (n_wifi_creds == 0) {
-    if (!(WiFi.getMode() & WIFI_MODE_AP)) {
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    esp_wifi_get_mode(&mode);
+    if (mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA) {
       iizi_task_request_portal_open();
     }
     return;
   }
 
-  // offline and creds stored..?
-  // turn off the auto-reconnect thingy.. this will collide with a scan probably
-  // we need to try it manually.. so disable auto reconnect!
-  WiFi.setAutoReconnect(false);
-
-  Serial.printf("WiFi disconnected.. mode %d\n", WiFi.getMode());
-
-  // currently scanning? do not interrupt that! :)
   if (iizi_wifi_is_scanning()) {
-    Serial.printf(".. about to SCAN, leave for now..\n");
-
     return;
   }
 
-  // we will iterate over all stored creds.. giving each time to connect though!
-  if (reconnectingTimer.isTicking(now)) {
+  if (attempted_once && (now - last_attempt_ms) < WIFI_RECONNECT_WAITING_TIMEOUT) {
     return;
   }
 
-  // Clamp index in case credentials were removed
   wifi_cred_idx %= n_wifi_creds;
 
   char ssid_buf[MAX_WIFI_SSID_LEN + 1] = {};
@@ -178,33 +337,22 @@ void iizi_wifi_check_status() {
     return;
   }
 
-  Serial.printf("\tconnecting to(%d) '%s'\n", wifi_cred_idx, ssid_buf);
+  ESP_LOGI(TAG, "connecting to (%u) '%s'", wifi_cred_idx, ssid_buf);
+  connect_to_credential(ssid_buf, pass_buf);
 
-  // Reset STA state cleanly before re-attempting connect (required on
-  // Arduino-ESP32 3.x/4.x / ESP-IDF 5+ so repeated WiFi.begin() in STA/APSTA
-  // mode does not wedge).
-  WiFi.disconnect(false);
-  vTaskDelay(100 / portTICK_PERIOD_MS);
-  WiFi.begin(ssid_buf, pass_buf);
+  last_attempt_ms = now;
+  attempted_once  = true;
 
-  // reset timer
-  reconnectingTimer.reset(now);
-
-  // .. and go to the next one..
   wifi_cred_idx = (wifi_cred_idx + 1) % n_wifi_creds;
 
-  // we got through all and are not connected yet?
-  if (wifi_cred_idx == 0 && WiFi.status() != WL_CONNECTED &&
-      !(WiFi.getMode() & WIFI_MODE_AP) &&
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (wifi_cred_idx == 0 && !iizi_wifi_is_connected() &&
+      mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA &&
       reconnect_count >= WIFI_PORTAL_OPEN_AFTER_RETRIES) {
-    Serial.println("open AP!!");
+    ESP_LOGI(TAG, "opening AP after failed reconnect attempts");
     iizi_task_request_portal_open();
   }
 
   ++reconnect_count;
-}
-
-void iizi_wifi_loop() {
-  iizi_wifi_check_scan_results();
-  iizi_wifi_check_status();
 }

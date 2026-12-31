@@ -3,9 +3,12 @@
 #ifndef __HTML_H__
 #define __HTML_H__
 
-#include <Arduino.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#ifndef PROGMEM
+#define PROGMEM
+#endif
 
 const char HTTP_CONTENT_TYPE_HTML[] = "text/html";
 const char HTTP_CONTENT_TYPE_TEXT[] = "text/plain";

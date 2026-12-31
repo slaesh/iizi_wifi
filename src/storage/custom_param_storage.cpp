@@ -1,32 +1,25 @@
-#define __CUSTOM_PARAM_STORAGE_C__
-
 #include "custom_param_storage.h"
 
-#include <LittleFS.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <stdio.h>
 #include <string.h>
+#include <string>
 
-#include "FS.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
+static const char *TAG = "iizi_cps";
 
-#define FileFS   LittleFS
-#define CPS_FILE F("/__iizi.cps")
+#ifndef IIZI_LITTLEFS_BASE_PATH
+#define IIZI_LITTLEFS_BASE_PATH "/littlefs"
+#endif
+
+static const char *CPS_FILE = IIZI_LITTLEFS_BASE_PATH "/__iizi.cps";
 
 static SemaphoreHandle_t cps_mutex = nullptr;
-static portMUX_TYPE cps_init_mux   = portMUX_INITIALIZER_UNLOCKED;
 
 static void cps_ensure_mutex() {
   if (cps_mutex == nullptr) {
-    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
-    portENTER_CRITICAL(&cps_init_mux);
-    if (cps_mutex == nullptr) {
-      cps_mutex = m;
-      m         = nullptr;
-    }
-    portEXIT_CRITICAL(&cps_init_mux);
-    if (m != nullptr) {
-      vSemaphoreDelete(m);
-    }
+    cps_mutex = xSemaphoreCreateRecursiveMutex();
   }
 }
 
@@ -44,13 +37,13 @@ struct CpsLock {
   }
 };
 
-static t_iizi_app_parameter *user_parameters = NULL;
+static t_iizi_app_parameter *user_parameters = nullptr;
 static uint16_t n_custom_params              = 0;
 
 uint16_t cps_custom_parameter_count() { return n_custom_params; }
 
 void cps_init(t_iizi_app_parameter *params, const uint16_t n_params,
-              boolean read_config) {
+              bool read_config) {
   cps_ensure_mutex();
   {
     CpsLock lock;
@@ -63,64 +56,16 @@ void cps_init(t_iizi_app_parameter *params, const uint16_t n_params,
   }
 }
 
-uint32_t cps_calculate_key_value_json_array_size(
-    // needed for deserialization and owned string copies
-    boolean including_memory_for_values) {
+bool cps_to_json_array(JsonArray json_array) {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return 0;
-
-  const auto base_size =
-      // parent array
-      JSON_ARRAY_SIZE(n_custom_params) +
-      // nested arrays (key, value)
-      JSON_ARRAY_SIZE(2) * n_custom_params;
-
-  if (!including_memory_for_values) {
-    return base_size;
-  }
-
-  uint32_t mem_for_key_and_values = 0;
-  for (uint16_t i = 0; i < n_custom_params; ++i) {
-    const auto &p = user_parameters[i];
-    mem_for_key_and_values += (p.key ? strlen(p.key) : 0) + 1;
-    mem_for_key_and_values += static_cast<uint32_t>(p.max_length) + 1;
-    mem_for_key_and_values += 16;
-  }
-
-  return base_size + mem_for_key_and_values;
-}
-
-uint32_t cps_calculate_full_json_array_size() {
-  CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return 0;
-
-  uint32_t value_mem = 0;
-  for (uint16_t i = 0; i < n_custom_params; ++i) {
-    const auto &p = user_parameters[i];
-    value_mem += static_cast<uint32_t>(p.max_length) + 1 + 16;
-  }
-
-  return
-      // parent array
-      JSON_ARRAY_SIZE(n_custom_params) +
-      // nested arrays (key, value, type, max_length, label)
-      JSON_ARRAY_SIZE(5) * n_custom_params +
-      // max_len + owned copies of mutable value strings
-      n_custom_params * sizeof(uint16_t) + value_mem;
-}
-
-boolean cps_to_json_array(const JsonArray &json_array) {
-  CpsLock lock;
-  // nothing to do
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
-    const auto a = json_array.createNestedArray();
+    JsonArray a  = json_array.add<JsonArray>();
     // order of entries needs to be [key, val, type, max_length, label]
     a.add(p.key ? p.key : "");
-    // copy mutable value so JsonDocument owns a snapshot after lock release
-    a.add(String(p.value ? p.value : ""));
+    a.add(std::string(p.value ? p.value : ""));
     a.add(p.type ? p.type : "str");
     a.add(p.max_length);
     a.add(p.label ? p.label : "");
@@ -129,67 +74,67 @@ boolean cps_to_json_array(const JsonArray &json_array) {
   return true;
 }
 
-boolean cps_save() {
+bool cps_save() {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
 
-  const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
-
-  DynamicJsonDocument json(json_doc_size);
-  const auto params_array = json.to<JsonArray>();
+  JsonDocument json;
+  JsonArray params_array = json.to<JsonArray>();
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters[i];
-    if (p.key == NULL) continue;
-    const auto a = params_array.createNestedArray();
+    if (p.key == nullptr) continue;
+    JsonArray a = params_array.add<JsonArray>();
     a.add(p.key);
-    a.add(String(p.value ? p.value : ""));
+    a.add(std::string(p.value ? p.value : ""));
   }
 
   if (json.overflowed()) {
-    Serial.println("cps_save(): JSON document overflowed!");
+    ESP_LOGE(TAG, "JSON document overflowed");
     return false;
   }
 
-  File f = FileFS.open(CPS_FILE, "w", true);
-  if (!f) {
-    Serial.println("cps_save(): FAILED to open file for writing!");
+  std::string payload;
+  serializeJson(json, payload);
+
+  FILE *f = fopen(CPS_FILE, "w");
+  if (f == nullptr) {
+    ESP_LOGE(TAG, "fopen('%s', 'w') failed", CPS_FILE);
     return false;
   }
 
-  const auto n_bytes_written = serializeJson(json, f);
+  const size_t written = fwrite(payload.data(), 1, payload.size(), f);
+  fflush(f);
+  fclose(f);
 
-  f.flush();
-  f.close();
-
-  if (n_bytes_written == 0) {
-    Serial.println(
-        "cps_save(): FAILED to write any bytes (JSON too large or disk full)");
+  if (written != payload.size()) {
+    ESP_LOGE(TAG, "short write to %s (%u/%u bytes)", CPS_FILE,
+             static_cast<unsigned>(written),
+             static_cast<unsigned>(payload.size()));
     return false;
   }
 
-  Serial.printf("cps_save(): %u bytes written successfully\n",
-                static_cast<unsigned>(n_bytes_written));
-
+  ESP_LOGI(TAG, "saved %u bytes to %s", static_cast<unsigned>(written),
+           CPS_FILE);
   return true;
 }
 
-boolean cps_read_from_array(const JsonArray &custom_params_key_values) {
+bool cps_read_from_array(const JsonArray &custom_params_key_values) {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return true;
+  if (user_parameters == nullptr || n_custom_params == 0) return true;
   if (custom_params_key_values.size() == 0) return true;
 
-  for (auto key_value : custom_params_key_values) {
+  for (JsonVariantConst key_value : custom_params_key_values) {
     if (key_value.size() != 2) continue;
 
     const char *key = key_value[0].as<const char *>();
     const char *val = key_value[1].as<const char *>();
-    if (key == NULL) continue;
-    if (val == NULL) val = "";
+    if (key == nullptr) continue;
+    if (val == nullptr) val = "";
 
     for (uint16_t i = 0; i < n_custom_params; ++i) {
       const auto p = user_parameters + i;
-      if (p->key == NULL || p->value == NULL) continue;
+      if (p->key == nullptr || p->value == nullptr) continue;
       if (strcmp(key, p->key) != 0) continue;
 
       char *cur_val = const_cast<char *>(p->value);
@@ -201,45 +146,51 @@ boolean cps_read_from_array(const JsonArray &custom_params_key_values) {
   return true;
 }
 
-boolean cps_read() {
+bool cps_read() {
   CpsLock lock;
-  if (user_parameters == NULL || n_custom_params == 0) return false;
+  if (user_parameters == nullptr || n_custom_params == 0) return false;
 
-  File f = FileFS.open(CPS_FILE, "r");
-  if (!f) {
-    Serial.println("cps_read(): cant open file??");
+  FILE *f = fopen(CPS_FILE, "r");
+  if (f == nullptr) {
     return false;
   }
 
-  const auto json_doc_size = cps_calculate_key_value_json_array_size(true);
+  fseek(f, 0, SEEK_END);
+  const long file_size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (file_size <= 0 || file_size > 8192) {
+    fclose(f);
+    return false;
+  }
 
-  DynamicJsonDocument json(json_doc_size);
+  std::string payload(static_cast<size_t>(file_size), '\0');
+  const size_t nread = fread(&payload[0], 1, payload.size(), f);
+  fclose(f);
+  if (nread != payload.size()) {
+    ESP_LOGE(TAG, "short read from %s", CPS_FILE);
+    return false;
+  }
 
-  const auto deserialize_error = deserializeJson(json, f);
-  f.close();
-
+  JsonDocument json;
+  const auto deserialize_error = deserializeJson(json, payload);
   if (deserialize_error) {
-    Serial.print(F("cps_read(): deserializeJson() failed with code "));
-    Serial.println(deserialize_error.f_str());
-
+    ESP_LOGE(TAG, "deserializeJson failed: %s", deserialize_error.c_str());
     return false;
   }
 
-  const auto custom_params_key_values = json.as<JsonArray>();
-  return cps_read_from_array(custom_params_key_values);
+  return cps_read_from_array(json.as<JsonArray>());
 }
 
 const char *iizi_get_parameter_value(const char *param_key) {
-  if (param_key == NULL) return NULL;
+  if (param_key == nullptr) return nullptr;
   CpsLock lock;
 
   for (uint16_t i = 0; i < n_custom_params; ++i) {
     const auto p = user_parameters + i;
-    if (p->key == NULL) continue;
+    if (p->key == nullptr) continue;
     if (strcmp(param_key, p->key) != 0) continue;
-
     return p->value;
   }
 
-  return NULL;
+  return nullptr;
 }

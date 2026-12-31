@@ -1,22 +1,25 @@
 # iizi_wifi
 
-Easy WiFi & captive portal manager for ESP32 (`pioarduino` / Arduino-ESP32).
+Easy WiFi & captive portal manager for ESP32 (pure **ESP-IDF** with `ArduinoJson` v7).
 
 ## Features
+- Pure ESP-IDF (`esp_wifi`, `esp_netif`, `esp_http_server`, lwIP captive DNS, `nvs_flash`)
 - Captive portal for WiFi credentials (`/wifi`) and custom application parameters (`/params`)
 - Optional firmware version & custom device info rendered on `/` and exposed via `GET /info` (JSON)
 - Pre-minified & gzipped HTML/CSS/JS assets generated via `prepare_html.py`
 
+> **Breaking Change (Pure ESP-IDF):** Arduino support (`ESPAsyncWebServer`, `LittleFS`, `String`) has been replaced with pure ESP-IDF and NVS storage. Existing devices upgrading from LittleFS-based releases will not automatically migrate old LittleFS files.
+
 ## Usage
 ```cpp
-#include <iizi_wifi_mng.h>
+#include "iizi_wifi_mng.h"
 
 static const t_iizi_device_info device_infos[] = {
     {.key = "hw", .label = "hw", .value = "rev1", .getter = nullptr},
 };
 
-void setup() {
-  iizi_wifi_mng_set_version("0.2.0");
+extern "C" void app_main(void) {
+  iizi_wifi_mng_set_version("1.0.0");
   iizi_wifi_mng_set_device_info(device_infos, 1);
   iizi_wifi_mng_init("my-device");
 }
