@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.0.18](https://github.com/slaesh/iizi_wifi/compare/v0.0.17...v0.0.18) (2026-12-31)
+
+
+### Bug Fixes
+
+* harden storage, WiFi reconnect, thread-safety, security, and portal UX ([#4](https://github.com/slaesh/iizi_wifi/issues/4)) ([7455932](https://github.com/slaesh/iizi_wifi/commit/7455932f4ccb78d08735177154c47336cbcea253))
+
+## [0.0.17](https://github.com/slaesh/iizi_wifi/compare/v0.0.16...v0.0.17) (2026-12-08)
+
+
+### Bug Fixes
+
+* stabilize WiFi reconnect on ESP-IDF 5/6 and guard webserver start ([a2365fa](https://github.com/slaesh/iizi_wifi/commit/a2365faa78a294df8f18bbca38a1a7b8214ab269))
+
 ## [0.0.16](https://github.com/slaesh/iizi_wifi/compare/v0.0.15...v0.0.16) (2026-12-02)
 
 
