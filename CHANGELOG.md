@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.18](https://github.com/slaesh/iizi_wifi/compare/v0.0.17...v0.0.18) (2026-12-31)
+
+
+### Bug Fixes
+
+* harden storage, WiFi reconnect, thread-safety, security, and portal UX ([#4](https://github.com/slaesh/iizi_wifi/issues/4)) ([7455932](https://github.com/slaesh/iizi_wifi/commit/7455932f4ccb78d08735177154c47336cbcea253))
+
 ## [0.0.17](https://github.com/slaesh/iizi_wifi/compare/v0.0.16...v0.0.17) (2026-12-08)
 
 
