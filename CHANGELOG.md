@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0](https://github.com/slaesh/iizi_wifi/compare/v0.0.18...v0.1.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* framework changed from arduino to espidf, iizi_wifi_mng_init() takes const char * instead of String, iizi_wifi_mng_webserver_instance() returns httpd_handle_t instead of AsyncWebServer *, and ArduinoJson is upgraded from v6 to v7.
+
+### Features
+
+* pure ESP-IDF port + ArduinoJson v7 + LittleFS ([c160ea2](https://github.com/slaesh/iizi_wifi/commit/c160ea266d57aef29074af26e417e20f84959cc4))
+
 ## [0.0.18](https://github.com/slaesh/iizi_wifi/compare/v0.0.17...v0.0.18) (2026-12-31)
 
 
