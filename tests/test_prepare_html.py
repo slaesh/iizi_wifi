@@ -39,12 +39,16 @@ def test_build_html_header_generates_valid_minified_and_gzipped_assets():
 
     assert "/wifi-scan-results" in wifi_html
     assert "/wifi-save" in wifi_html
+    assert "/info" in wifi_html
+    assert "document.title" in wifi_html
     assert "is_scanning" in wifi_html
     assert "type=password" in wifi_html or 'type="password"' in wifi_html
     assert "console.log" not in wifi_html
 
     assert "/params-query" in params_html
     assert "/params-save" in params_html
+    assert "/info" in params_html
+    assert "document.title" in params_html
     assert ".join" in params_html
     assert "console.log" not in params_html
 

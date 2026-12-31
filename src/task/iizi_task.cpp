@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include "../ota/iizi_ota.h"
 #include "../portal/iizi_portal.h"
 #include "../storage/wifi_credential_storage.h"
 #include "../wifi/iizi_wifi.h"
@@ -118,6 +119,9 @@ static void iizi_task(void * /*arg*/) {
     }
 
     iizi_wifi_loop();
+#ifdef IIZI_ENABLE_OTA
+    iizi_ota_loop();
+#endif
     check_portal_not_used();
 
     if (s_portal_should_close.exchange(false, std::memory_order_acq_rel)) {

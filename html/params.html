@@ -107,6 +107,17 @@
           });
       });
 
+      fetch("/info")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const host = d?.hostname || location.hostname;
+          if (host) document.title = `${host} – app parameters`;
+        })
+        .catch(() => {
+          if (location.hostname) {
+            document.title = `${location.hostname} – app parameters`;
+          }
+        });
       fetch("/params-query")
         .then((r) => r.json())
         .then((data) => {

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "../portal/iizi_portal.h"
+#include "../ota/iizi_ota.h"
 #include "../storage/wifi_credential_storage.h"
 #include "../task/iizi_task.h"
 #include "../wifi/iizi_wifi.h"
@@ -203,6 +204,9 @@ httpd_handle_t webserver_init() {
   info_routes_add(s_srv);
   wifi_routes_add(s_srv);
   param_routes_add(s_srv);
+#ifdef IIZI_ENABLE_OTA
+  iizi_ota_routes_add(s_srv);
+#endif
 
   httpd_register_err_handler(s_srv, HTTPD_404_NOT_FOUND, HTTP_404_handler);
 

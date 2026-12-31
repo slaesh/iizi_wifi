@@ -10,6 +10,9 @@
 
 #include "iizi_app_parameters.h"
 #include "iizi_device_info.h"
+#ifdef IIZI_ENABLE_OTA
+#include "ota/iizi_ota.h"
+#endif
 
 void iizi_wifi_mng_init(const char *hostname, bool start_webserver = true);
 void iizi_wifi_mng_open_portal(uint32_t timeout = 0);
