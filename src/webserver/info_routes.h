@@ -8,6 +8,7 @@
 #include <string>
 
 void info_routes_add(httpd_handle_t server);
+const char *iizi_wifi_mng_get_version();
 std::string iizi_escape_html(const std::string &input);
 std::string iizi_render_device_info_html();
 

@@ -15,6 +15,8 @@ static uint16_t s_n_infos                = 0;
 
 void iizi_wifi_mng_set_version(const char *version) { s_fw_version = version; }
 
+const char *iizi_wifi_mng_get_version() { return s_fw_version; }
+
 void iizi_wifi_mng_set_device_info(const t_iizi_device_info *infos,
                                    uint16_t n_infos) {
   s_infos   = infos;
