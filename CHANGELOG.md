@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/slaesh/iizi_wifi/compare/v0.1.1...v0.1.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **pkg:** exclude managed_components from PlatformIO package ([#11](https://github.com/slaesh/iizi_wifi/issues/11)) ([e597fed](https://github.com/slaesh/iizi_wifi/commit/e597fed78ebe9d285ac8512ada3a34bc3153cb12))
+
 ## [0.1.1](https://github.com/slaesh/iizi_wifi/compare/v0.1.0...v0.1.1) (2027-01-01)
 
 
