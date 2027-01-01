@@ -1,9 +1,16 @@
 #include "storage_init.h"
 
 #include <esp_err.h>
-#include <esp_littlefs.h>
 #include <esp_log.h>
 #include <nvs_flash.h>
+
+#if defined(ARDUINO) && !__has_include(<esp_littlefs.h>)
+#include <LittleFS.h>
+#define IIZI_USE_ARDUINO_LITTLEFS 1
+#else
+#include <esp_littlefs.h>
+#define IIZI_USE_ARDUINO_LITTLEFS 0
+#endif
 
 static const char *TAG = "iizi_storage";
 
@@ -31,6 +38,20 @@ bool storage_init() {
     return false;
   }
 
+#if IIZI_USE_ARDUINO_LITTLEFS
+  if (!LittleFS.begin(true, IIZI_LITTLEFS_BASE_PATH, 10,
+                      IIZI_LITTLEFS_PARTITION_LABEL)) {
+    ESP_LOGE(TAG, "Arduino LittleFS mount/format failed (partition '%s')",
+             IIZI_LITTLEFS_PARTITION_LABEL);
+    return false;
+  }
+  ESP_LOGI(TAG,
+           "LittleFS mounted via Arduino at %s (partition '%s', %u/%u bytes used)",
+           IIZI_LITTLEFS_BASE_PATH, IIZI_LITTLEFS_PARTITION_LABEL,
+           static_cast<unsigned>(LittleFS.usedBytes()),
+           static_cast<unsigned>(LittleFS.totalBytes()));
+  return true;
+#else
   esp_vfs_littlefs_conf_t conf = {
       .base_path              = IIZI_LITTLEFS_BASE_PATH,
       .partition_label        = IIZI_LITTLEFS_PARTITION_LABEL,
@@ -60,4 +81,5 @@ bool storage_init() {
   }
 
   return true;
+#endif
 }

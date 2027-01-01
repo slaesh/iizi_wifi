@@ -21,7 +21,8 @@
         "bblanchon/ArduinoJson": "^7.0.0"
     },
     "frameworks": [
-        "espidf"
+        "espidf",
+        "arduino"
     ],
     "platforms": [
         "espressif32"
