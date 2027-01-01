@@ -75,19 +75,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pioarduino-
 
-      - name: Run Python HTML/build tests in Docker
+      - name: Run Python HTML and header guard tests in Docker
         run: |
           docker run --rm --entrypoint pytest \
             -v "${{ github.workspace }}:/workspace" \
             iizi-wifi-builder:ci tests/
 
-      - name: Build library test firmware in Docker
+      - name: Build library test firmwares in Docker (espidf, espidf+OTA, arduino+espidf+OTA)
         run: |
           mkdir -p "${{ runner.temp }}/pio-cache"
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -v "${{ runner.temp }}/pio-cache:/root/.platformio" \
-            iizi-wifi-builder:ci run
+            iizi-wifi-builder:ci run -e esp32dev -e esp32dev_ota -e esp32dev_hybrid_ota
           sudo chown -R "$(id -u):$(id -g)" "${{ runner.temp }}/pio-cache" .pio
 
       - name: Publish package to PlatformIO Registry
