@@ -81,13 +81,13 @@ jobs:
             -v "${{ github.workspace }}:/workspace" \
             iizi-wifi-builder:ci tests/
 
-      - name: Build library test firmwares in Docker (espidf, espidf+OTA, arduino+espidf+OTA)
+      - name: Build library test firmwares in Docker (espidf, espidf+OTA, hybrid+OTA, arduino+OTA)
         run: |
           mkdir -p "${{ runner.temp }}/pio-cache"
           docker run --rm \
             -v "${{ github.workspace }}:/workspace" \
             -v "${{ runner.temp }}/pio-cache:/root/.platformio" \
-            iizi-wifi-builder:ci run -e esp32dev -e esp32dev_ota -e esp32dev_hybrid_ota
+            iizi-wifi-builder:ci run -e esp32dev -e esp32dev_ota -e esp32dev_hybrid_ota -e esp32dev_arduino
           sudo chown -R "$(id -u):$(id -g)" "${{ runner.temp }}/pio-cache" .pio
 
       - name: Verify PlatformIO package tarball size
