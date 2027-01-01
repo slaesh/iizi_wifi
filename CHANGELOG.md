@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/slaesh/iizi_wifi/compare/v0.1.0...v0.1.1) (2027-01-01)
+
+
+### Features
+
+* add dynamic page titles and opt-in HTTP OTA module ([#8](https://github.com/slaesh/iizi_wifi/issues/8)) ([ac1c8d3](https://github.com/slaesh/iizi_wifi/commit/ac1c8d31bd27c2568aee721d421d741afdfdaa29))
+
+
+### Bug Fixes
+
+* **ota:** add ARDUINO header guard before esp_http_server.h ([#10](https://github.com/slaesh/iizi_wifi/issues/10)) ([e38ad73](https://github.com/slaesh/iizi_wifi/commit/e38ad7331657a2175ba134539697a621702aad2e))
+
 ## [0.1.0](https://github.com/slaesh/iizi_wifi/compare/v0.0.18...v0.1.0) (2026-12-31)
 
 
