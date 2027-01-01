@@ -90,6 +90,13 @@ jobs:
             iizi-wifi-builder:ci run -e esp32dev -e esp32dev_ota -e esp32dev_hybrid_ota
           sudo chown -R "$(id -u):$(id -g)" "${{ runner.temp }}/pio-cache" .pio
 
+      - name: Verify PlatformIO package tarball size
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/workspace" \
+            --entrypoint sh iizi-wifi-builder:ci -c \
+            'pio pkg pack -o /tmp/pkg.tar.gz && sz=$(wc -c < /tmp/pkg.tar.gz) && echo "Package size: ${sz} bytes" && test "$sz" -lt 1048576'
+
       - name: Publish package to PlatformIO Registry
         if: needs.release-please.outputs.release_created == 'true' || github.event_name == 'release'
         env:
