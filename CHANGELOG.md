@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/slaesh/iizi_wifi/compare/v0.1.2...v0.1.3) (2027-01-01)
+
+
+### Features
+
+* add pure Arduino framework support via LittleFS fallback ([#13](https://github.com/slaesh/iizi_wifi/issues/13)) ([eb0e8e1](https://github.com/slaesh/iizi_wifi/commit/eb0e8e1d7ea15fc97fd836e030be6511359b5f50))
+
 ## [0.1.2](https://github.com/slaesh/iizi_wifi/compare/v0.1.1...v0.1.2) (2027-01-01)
 
 
